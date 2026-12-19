@@ -43,7 +43,10 @@ export default function CrystalPanel() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">결정석 <span className="text-accent">가격</span></h1>
         <p className="mt-1 text-sm text-ink-muted">강렬한 힘의 결정 판매가 · {PRICE_BASIS}</p>
-        <p className="mt-1 text-xs text-ink-faint">보스나 난이도에 마우스를 올리거나 탭하면 주요 물욕템을 볼 수 있습니다.</p>
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {loot.positionControl}
+          <p className="text-xs text-ink-faint">보스나 난이도에 마우스를 올리거나 탭하세요.</p>
+        </div>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <div role="radiogroup" aria-label="파티 인원" className="flex items-center gap-1 rounded-xl border border-line bg-surface-1 p-1 shadow-card">

@@ -34,10 +34,21 @@ test("분배 아이콘과 난이도별 보상이 연결되고 미등록 보스�
   const belt = bossLoot("lucid").find(item => item.name === "몽환의 벨트");
   assert.equal(belt?.icon, "/boss-loot-icons/KEOBJEOJ.png");
   assert.deepEqual(belt?.difficulties, ["hard"]);
-  assert.deepEqual(bossLoot("lucid").find(item => item.name === "트와일라이트 마크")?.difficulties, ["normal", "hard"]);
+  assert.deepEqual(bossLoot("lucid").find(item => item.name === "녹옥의 보스 반지 상자")?.difficulties, ["easy", "normal"]);
   assert.ok(bossLoot("kaling", "extreme").some(item => item.name === "익셉셔널 해머 (귀고리)"));
   assert.ok(!bossLoot("kaling", "hard").some(item => item.name.includes("해머")));
   assert.deepEqual(bossLoot("limbo").find(item => item.name === "익셉셔널 해머 (포켓)")?.difficulties, ["extreme"]);
-  assert.ok(bossLoot(HILDE_KEY).some(item => item.name === "프리아로이드"));
+  assert.ok(bossLoot(HILDE_KEY).some(item => item.name === "힐데의 찬란한 칠흑 장신구 상자"));
   assert.deepEqual(bossLoot("event-새보스"), []);
+});
+
+test("보스 전체와 각 난이도에서 제외 대상만 숨기고 칠흑·반지·에테르넬은 유지한다", () => {
+  const excluded = /태초의 정수|코어\s*젬스톤|로이드|데이브레이크 펜던트|트와일라이트 마크|가디언 엔젤 링|에스텔라 이어링|(?:앱솔랩스|아케인셰이드) (?:무기|방어구) 상자/;
+  for (const boss of BOSSES) {
+    for (const level of [undefined, ...boss.levels.map(row => row.difficulty)]) {
+      for (const item of bossLoot(boss.key, level)) assert.doesNotMatch(item.name, excluded);
+    }
+  }
+  assert.deepEqual(bossLoot("lucid", "hard").map(item => item.name), ["몽환의 벨트", "홍옥의 보스 반지 상자"]);
+  assert.ok(bossLoot("kaling", "hard").some(item => item.name === "흉수의 에테르넬 방어구 상자"));
 });
