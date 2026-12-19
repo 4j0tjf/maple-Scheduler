@@ -85,6 +85,12 @@ export const BOSSES: Boss[] = [
       { difficulty: "normal", price: m(300) }, { difficulty: "hard", price: m(600) }] },
 ];
 
+/**
+ * 하드 스우보다 낮은 보스(자쿰~벨룸). 결정석 값이 낮아 '보스 추가' 목록에서 뺀다.
+ * 게임 스케줄러에 등록했거나 이번 주기에 잡은 보스는 그대로 목록에 나온다.
+ */
+export const LOW_TIER_BOSSES: ReadonlySet<string> = new Set(["zakum", "magnus", "papulatus", "von_bon", "pierre", "crimson_queen", "vellum"]);
+
 /** 캐릭터 한 명이 한 주에 결정석을 팔 수 있는 주간 보스 수. 넥슨 API의 weekly_boss_clear_limit_count가 있으면 그 값을 쓴다. */
 export const WEEKLY_BOSS_LIMIT = 12;
 

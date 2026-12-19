@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { autoBossKey, findBoss } from "../src/data/bosses";
-import { bossRows, bossTotals, hiddenBosses, readSchedulerState, type BossState } from "../src/services/boss-plan";
+import { autoBossKey, BOSSES, findBoss, LOW_TIER_BOSSES } from "../src/data/bosses";
+import { addableBosses, bossRows, bossTotals, hiddenBosses, readSchedulerState, type BossState } from "../src/services/boss-plan";
 import { bossCatalog, eventEnded, eventShort, eventUntil, matchEvent, nameVariants, noticeText, readNoticeList, unknownBosses, type EventBossView } from "../src/services/event-bosses";
 
 const NOW = Date.parse("2026-12-19T12:00:00+09:00");
@@ -15,6 +15,27 @@ const scheduler = (bosses: ReturnType<typeof item>[]): BossState => readSchedule
   boss_contents: [item("자쿰", "chaos", true), item("일간 보스", "normal", false, false, "bossDaily"), ...bosses],
   weekly_boss_clear_count: 0, weekly_boss_clear_limit_count: 12,
 }, NOW);
+test("보스 추가 목록: 레벨과 무관하게 목록에 없는 보스 전부, 하드 스우 미만·끝난 시즌·기간을 모르는 시즌 보스는 뺀다", () => {
+  const later = Date.parse("2027-01-14T23:59:00+09:00"); const ended = Date.parse("2026-12-18T23:59:00+09:00");
+  const queen = autoBossKey("이벤트 보스 설원의 여왕"); const mystery = autoBossKey("수수께끼 보스"); const past = autoBossKey("지난 이벤트 보스");
+  const keys = (list: { key: string }[]) => list.map(boss => boss.key);
+  const plain = bossCatalog([]);
+  const normal = BOSSES.filter(boss => boss.cycle !== "season" && !LOW_TIER_BOSSES.has(boss.key)).map(boss => boss.key);
+  assert.deepEqual([...LOW_TIER_BOSSES], ["zakum", "magnus", "papulatus", "von_bon", "pierre", "crimson_queen", "vellum"]);
+  // 시즌 보스(메이린)는 이벤트 공지에서 진행 중인 기간을 찾지 못하면 나오지 않는다. 자쿰~벨룸도 없다.
+  assert.deepEqual(keys(addableBosses(plain, new Set(), NOW)), normal);
+  assert.ok(normal.includes("lotus") && normal.includes("jupiter") && normal.includes("black_mage"), "고레벨·월간 보스까지 전부");
+  assert.deepEqual(keys(addableBosses(plain, new Set(["lotus", "jupiter"]), NOW)), normal.filter(key => key !== "lotus" && key !== "jupiter"), "이미 목록에 있는 보스는 뺀다");
+
+  const catalog = bossCatalog([view({ key: "meirin", name: "시즌 보스 메이린", endsAt: later }),
+    view({ key: queen, name: "이벤트 보스 설원의 여왕", auto: true, endsAt: later }), view({ key: mystery, name: "수수께끼 보스", auto: true }),
+    view({ key: past, name: "지난 이벤트 보스", auto: true, endsAt: ended })]);
+  assert.deepEqual(keys(addableBosses(catalog, new Set(), NOW)), [...normal.slice(0, normal.indexOf("jupiter") + 1), "meirin", queen], "진행 중인 이벤트만");
+  assert.ok(!keys(addableBosses(catalog, new Set(), later + 1)).includes("meirin"), "끝나면 빠진다");
+  // 이미 게임 스케줄러에 등록한 지난 시즌 보스는 보스 추가 목록과 별개로 목록에 남는다(기간을 모르면 판단하지 않는다).
+  assert.ok(bossRows(scheduler([item("시즌 보스 메이린", "hard", true)]), {}, {}, NOW, plain).some(row => row.boss.key === "meirin"));
+});
+
 const findBossIn = (catalog: ReturnType<typeof bossCatalog>, key: string) => catalog.find(boss => boss.key === key)!;
 const view = (patch: Partial<EventBossView> & { key: string; name: string }): EventBossView =>
   ({ auto: false, cycle: "weekly", difficulties: [], endsAt: null, title: null, url: null, ...patch });

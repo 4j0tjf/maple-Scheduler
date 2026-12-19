@@ -1,4 +1,4 @@
-import { autoBossKey, BOSSES, bossKeyOfName, findBoss, isDifficulty, levelOf, maxPartyOf, shareOf, WEEKLY_BOSS_LIMIT, type Boss, type Cycle, type Difficulty } from "@/data/bosses";
+import { autoBossKey, BOSSES, bossKeyOfName, findBoss, isDifficulty, levelOf, LOW_TIER_BOSSES, maxPartyOf, shareOf, WEEKLY_BOSS_LIMIT, type Boss, type Cycle, type Difficulty } from "@/data/bosses";
 import { autoDifficulty, eventEnded } from "./event-bosses";
 import { addDays, koreaDate, periodOf } from "./period";
 
@@ -170,4 +170,18 @@ export function bossTotals(rows: BossRow[]): BossTotals {
     if (row.boss.cycle === "weekly") { totals.weekly.count += row.overLimit ? 0 : 1; totals.weekly.clearedCount += row.cleared ? 1 : 0; }
   }
   return totals;
+}
+
+/**
+ * '보스 추가'에 넣을 보스. 목록에 아직 없는 보스 전부(캐릭터 레벨과 무관)에서 아래를 뺀다.
+ * - 하드 스우보다 낮은 보스(LOW_TIER_BOSSES)
+ * - 이벤트 기간이 지난 보스
+ * - 시즌 보스·자동 감지 보스 중 지금 진행 중인 이벤트 공지를 찾지 못한 것(지난 시즌 보스가 남지 않게 한다).
+ *   이런 보스도 게임 스케줄러에 등록한 캐릭터의 목록에는 그대로 나온다.
+ */
+export function addableBosses(catalog: Boss[], shown: ReadonlySet<string>, now: number): Boss[] {
+  return catalog.filter(boss => {
+    if (shown.has(boss.key) || eventEnded(boss, now) || LOW_TIER_BOSSES.has(boss.key)) return false;
+    return boss.cycle === "season" || boss.auto ? boss.event?.endsAt != null : true;
+  });
 }
