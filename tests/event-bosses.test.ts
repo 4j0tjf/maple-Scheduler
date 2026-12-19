@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { autoBossKey, BOSSES, findBoss, LOW_TIER_BOSSES } from "../src/data/bosses";
 import { addableBosses, bossRows, bossTotals, hiddenBosses, readSchedulerState, type BossState } from "../src/services/boss-plan";
-import { bossCatalog, eventEnded, eventShort, eventUntil, matchEvent, nameVariants, noticeText, readNoticeList, unknownBosses, type EventBossView } from "../src/services/event-bosses";
+import { bossCatalog, eventEnded, eventShort, eventUntil, matchEvent, nameVariants, noticeText, priceBosses, readNoticeList, unknownBosses, type EventBossView } from "../src/services/event-bosses";
 
 const NOW = Date.parse("2026-12-19T12:00:00+09:00");
 const flag = (value: boolean) => value ? "true" : "false";
@@ -34,6 +34,20 @@ test("보스 추가 목록: 레벨과 무관하게 목록에 없는 보스 전�
   assert.ok(!keys(addableBosses(catalog, new Set(), later + 1)).includes("meirin"), "끝나면 빠진다");
   // 이미 게임 스케줄러에 등록한 지난 시즌 보스는 보스 추가 목록과 별개로 목록에 남는다(기간을 모르면 판단하지 않는다).
   assert.ok(bossRows(scheduler([item("시즌 보스 메이린", "hard", true)]), {}, {}, NOW, plain).some(row => row.boss.key === "meirin"));
+});
+
+test("결정석 가격표: 시즌 보스(메이린)는 끝나도 남기고, 자동 감지 보스는 가격 미정으로 넣었다가 기간이 끝나면 뺀다", () => {
+  const ended = Date.parse("2026-12-18T23:59:00+09:00"); const later = Date.parse("2027-01-14T23:59:00+09:00");
+  const keys = (list: { key: string }[]) => list.map(boss => boss.key);
+  const base = BOSSES.map(boss => boss.key);
+  const queen = autoBossKey("이벤트 보스 설원의 여왕"); const mystery = autoBossKey("수수께끼 보스"); const past = autoBossKey("지난 이벤트 보스");
+  assert.deepEqual(keys(priceBosses(bossCatalog([]), NOW)), base, "이벤트 정보가 없으면 기존 보스만");
+  const catalog = bossCatalog([view({ key: "meirin", name: "시즌 보스 메이린", endsAt: ended }),
+    view({ key: queen, name: "이벤트 보스 설원의 여왕", auto: true, difficulties: ["normal", "hard"], endsAt: later }),
+    view({ key: mystery, name: "수수께끼 보스", auto: true }), view({ key: past, name: "지난 이벤트 보스", auto: true, endsAt: ended })]);
+  assert.deepEqual(keys(priceBosses(catalog, NOW)), [...base, queen, mystery], "메이린은 기간이 끝나도 남고, 끝난 자동 감지 보스만 빠진다(기간을 모르면 남는다)");
+  assert.ok(!keys(priceBosses(catalog, later + 1)).includes(queen), "기간이 끝나면 가격표에서도 빠진다");
+  assert.deepEqual(priceBosses(catalog, NOW).filter(boss => boss.auto).map(boss => boss.levels.map(level => level.price)), [[0, 0], [0]], "가격은 모른다(0)");
 });
 
 const findBossIn = (catalog: ReturnType<typeof bossCatalog>, key: string) => catalog.find(boss => boss.key === key)!;

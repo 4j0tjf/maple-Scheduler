@@ -101,7 +101,7 @@ function HiddenBosses({ bosses, busy, onRestore }: { bosses: Boss[]; busy: strin
 }
 
 /** 이벤트 공지에서 찾은 종료일. 공지 링크가 있으면 누르면 공지를 연다. 끝났지만 이번 주기 처치 때문에 남은 보스는 "이벤트 종료"로 보인다. */
-function EventDate({ boss, now }: { boss: Boss; now: number }) {
+export function EventDate({ boss, now }: { boss: Boss; now: number }) {
   const endsAt = boss.event?.endsAt; if (endsAt == null) return null;
   const ended = endsAt <= now; const label = ended ? "이벤트 종료" : eventUntil(endsAt);
   const tone = `rounded-full px-2 py-0.5 text-[11px] font-semibold ${ended ? "bg-surface-3 text-ink-faint" : "bg-warning/15 text-warning"}`;

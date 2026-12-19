@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { CYCLE_LABEL, maxPartyOf, PRICE_BASIS, shareOf, topPrice, type Cycle } from "@/data/bosses";
 import { api } from "@/services/client";
-import { bossCatalog, eventEnded, eventUntil, type EventBossView } from "@/services/event-bosses";
+import { bossCatalog, priceBosses, type EventBossView } from "@/services/event-bosses";
 import BossIcon from "./BossIcon";
-import { DifficultyChip } from "./BossPanel";
+import { DifficultyChip, EventDate } from "./BossPanel";
 import { card, eok, number } from "./ui";
 
 const change = (price: number, previous: number | undefined) => {
@@ -16,12 +16,13 @@ const change = (price: number, previous: number | undefined) => {
 const SECTIONS: { cycle: Cycle; title: string; note: string }[] = [
   { cycle: "weekly", title: "주간 보스", note: "매주 목요일 0시 초기화 · 캐릭터당 12마리까지 판매" },
   { cycle: "monthly", title: "월간 보스", note: "매월 1일 0시 초기화" },
-  { cycle: "season", title: "시즌 보스", note: "주간 12마리 제한과 별도" },
+  { cycle: "season", title: "시즌·이벤트 보스", note: "주간 12마리 제한과 별도 · 이벤트 보스는 넥슨 스케줄러에서 자동으로 추가되고 가격은 아직 모릅니다" },
 ];
 
 /**
  * 주간보스 결정석 가격 탭. 보스·난이도별 1인 판매가와 파티 인원으로 나눈 몫을 보여준다.
- * 로그인하지 않아도 볼 수 있다. 이벤트 기간이 끝난 시즌 보스는 빼고, 진행 중이면 종료일을 붙인다(/api/event-bosses).
+ * 로그인하지 않아도 볼 수 있다. 시즌 보스(메이린)는 항상 남기고, 넥슨 스케줄러에서 자동 감지한 이벤트 보스는 가격 미정으로 추가했다가
+ * 이벤트 기간이 끝나면 뺀다. 이벤트 공지에서 찾은 종료일을 보스 이름 옆에 붙인다(/api/event-bosses).
  */
 export default function CrystalPanel() {
   const [party, setParty] = useState(1); const [sort, setSort] = useState<"price" | "boss">("boss");
@@ -32,7 +33,8 @@ export default function CrystalPanel() {
     api<{ now: number; events: EventBossView[] }>("/api/event-bosses").then(data => { if (alive) setEvents(data); }, () => {});
     return () => { alive = false; };
   }, []);
-  const catalog = useMemo(() => bossCatalog(events?.events ?? []).filter(boss => !boss.auto && !(events && eventEnded(boss, events.now))), [events]);
+  const now = events?.now ?? 0;
+  const catalog = useMemo(() => priceBosses(bossCatalog(events?.events ?? []), now), [events, now]);
   return <div className="min-w-0 space-y-6">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
@@ -79,18 +81,21 @@ export default function CrystalPanel() {
                   <BossIcon boss={boss} size="md" />
                   <span className="min-w-0">
                     <span className="block truncate font-semibold" title={boss.name}>{boss.name}</span>
-                    <span className="block text-xs tabular-nums text-ink-faint">Lv.{boss.level} · 최대 {boss.maxParty}인{boss.partyOverride ? "*" : ""}</span>
-                    {boss.cycle !== "weekly" && <span className="mt-1 inline-block rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{CYCLE_LABEL[boss.cycle]}</span>}
-                    {boss.event?.endsAt != null && <span className="ml-1 mt-1 inline-block rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning"
-                      title={boss.event.title ? `이벤트 공지: ${boss.event.title}` : undefined}>{eventUntil(boss.event.endsAt)}</span>}
+                    <span className="block text-xs tabular-nums text-ink-faint">{boss.auto ? "레벨·인원 미확인" : `Lv.${boss.level} · 최대 ${boss.maxParty}인${boss.partyOverride ? "*" : ""}`}</span>
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {boss.auto ? <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted" title={boss.note}>이벤트·자동 감지</span>
+                        : boss.cycle !== "weekly" && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{CYCLE_LABEL[boss.cycle]}</span>}
+                      {events && <EventDate boss={boss} now={now} />}
+                    </span>
                     {boss.note && <span className="mt-1 block whitespace-normal text-xs text-ink-faint">{boss.note}</span>}
                   </span>
                 </span>
               </th>}
               <td className="px-3 py-2.5"><DifficultyChip difficulty={level.difficulty} /></td>
-              <td className="px-3 py-2.5 text-right tabular-nums" title={`${number(level.price)} 메소`}>{eok(level.price)}</td>
-              <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-accent" title={`${number(shareOf(level.price, size))} 메소`}>
-                {eok(shareOf(level.price, size))}{size < party && <span className="ml-1 text-[11px] font-normal text-ink-faint">({max}인)</span>}</td>
+              {boss.auto ? <><td className="px-3 py-2.5 text-right text-xs text-ink-faint" title={boss.note}>가격 미정</td><td className="px-3 py-2.5 text-right text-ink-faint">—</td></> : <>
+                <td className="px-3 py-2.5 text-right tabular-nums" title={`${number(level.price)} 메소`}>{eok(level.price)}</td>
+                <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-accent" title={`${number(shareOf(level.price, size))} 메소`}>
+                  {eok(shareOf(level.price, size))}{size < party && <span className="ml-1 text-[11px] font-normal text-ink-faint">({max}인)</span>}</td></>}
               <td className="px-3 py-2.5 text-right text-xs tabular-nums">{change(level.price, level.previous)}</td>
             </tr>;
           }))}</tbody>

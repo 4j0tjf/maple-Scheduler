@@ -42,6 +42,11 @@ export function bossCatalog(events: EventBossView[]): Boss[] {
 export const findIn = (catalog: Boss[], key: string | null | undefined) => key ? catalog.find(boss => boss.key === key) : undefined;
 /** 이벤트 기간이 지났는지. 기간을 모르면 지나지 않은 것으로 본다. */
 export const eventEnded = (boss: Boss, now: number) => boss.event?.endsAt != null && boss.event.endsAt <= now;
+/**
+ * 결정석 가격표에 보일 보스. src/data/bosses.ts의 보스는 시즌 보스(메이린)까지 모두 남기고,
+ * 자동 감지 보스는 이벤트 기간이 지나면 뺀다(기간을 모르면 남는다).
+ */
+export const priceBosses = (catalog: Boss[], now: number) => catalog.filter(boss => !boss.auto || !eventEnded(boss, now));
 
 /** 넥슨 스케줄러 상태에서 src/data/bosses.ts에 없는 보스(이름이 맞지 않은 항목). 같은 이름은 난이도를 모아 한 번만 돌려준다. */
 export type SeenBoss = { key: string; name: string; cycle: "weekly" | "monthly"; difficulties: string[] };
