@@ -158,3 +158,45 @@ model HuntImport {
 
   @@map("hunt_imports")
 }
+
+/// 넥슨 Open API의 진행 중 이벤트 공지(notice-event). 목록에는 진행 중인 이벤트만 오므로, 끝난 이벤트의 기간을 알 수 있게 받은 공지를 남겨 둔다.
+model EventNotice {
+  /// 넥슨 공지 식별자(notice_id).
+  id        Int       @id
+  title     String
+  url       String
+  /// 이벤트 기간. 넥슨이 보내지 않으면 null이다.
+  startsAt  DateTime? @map("starts_at")
+  endsAt    DateTime? @map("ends_at")
+  /// 제목과 본문(notice-event/detail의 contents)에서 태그·공백·기호를 뺀 글자. 보스 이름을 찾는 데만 쓴다. 본문을 아직 받지 못했으면 null이다.
+  text      String?
+  /// 진행 중 목록에서 마지막으로 본 시각.
+  seenAt    DateTime  @default(now()) @map("seen_at")
+  fetchedAt DateTime  @default(now()) @map("fetched_at")
+
+  @@map("event_notices")
+}
+
+/// 이벤트 기간이 있는 보스. src/data/bosses.ts에 없는 보스가 넥슨 스케줄러에 나오면 자동으로 추가된다(auto).
+/// 시즌 보스(src/data/bosses.ts의 cycle "season")도 같은 행에 이벤트 기간을 남긴다. 기간이 지나면 보스 목록·가격표에서 빠진다.
+model EventBoss {
+  /// 보스 key. 자동 감지 보스는 "event-" + 공백을 뺀 넥슨 이름이다.
+  key          String    @id
+  /// 넥슨 스케줄러의 content_name(자동 감지) 또는 보스 이름(시즌 보스).
+  name         String
+  auto         Boolean   @default(false)
+  /// 넥슨 스케줄러의 주기(weekly · monthly).
+  cycle        String    @default("weekly")
+  /// 넥슨 스케줄러에서 본 난이도.
+  difficulties String[]  @default([])
+  firstSeenAt  DateTime  @default(now()) @map("first_seen_at")
+  lastSeenAt   DateTime  @default(now()) @map("last_seen_at")
+  /// 이름이 나온 이벤트 공지 중 가장 늦게 끝나는 공지의 종료 시각. 못 찾았으면 null(기간을 몰라 빼지 않는다).
+  endsAt       DateTime? @map("ends_at")
+  noticeId     Int?      @map("notice_id")
+  noticeTitle  String?   @map("notice_title")
+  noticeUrl    String?   @map("notice_url")
+  matchedAt    DateTime? @map("matched_at")
+
+  @@map("event_bosses")
+}

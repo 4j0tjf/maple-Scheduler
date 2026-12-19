@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BOSSES, CYCLE_LABEL, DIFFICULTY_LABEL, levelOf, maxPartyOf, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } from "@/data/bosses";
+import { CYCLE_LABEL, DIFFICULTY_LABEL, levelOf, maxPartyOf, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } from "@/data/bosses";
 import { incomeByMonth, type IncomeRow, type MonthIncome } from "@/services/boss-income";
 import { bossRows, bossTotals, hiddenBosses, type BossClearView, type BossRow, type BossSettingView, type BossState } from "@/services/boss-plan";
 import { api, ApiError, errorText, type CharacterView } from "@/services/client";
+import { bossCatalog, eventEnded, eventUntil, type EventBossView } from "@/services/event-bosses";
 import { monthStart, nextReset, weekLabel, weekStart } from "@/services/period";
 import BossIcon from "./BossIcon";
 import CharacterAvatar from "./CharacterAvatar";
@@ -13,7 +14,7 @@ import { button, card, eok, eokShort, field, number, primary, smallButton, small
 
 type BossCharacter = { id: string; level: number | null; image: string | null; className: string | null; world: string | null;
   state: BossState | null; syncedAt: number | null; error: string | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView> };
-type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[] };
+type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[]; events?: EventBossView[] };
 const TAB = "maple-scheduler-boss-tab-v1";
 const DIFF_TONE: Record<Difficulty, string> = {
   easy: "bg-surface-3 text-ink-muted", normal: "bg-info/15 text-info", hard: "bg-danger/15 text-danger",
@@ -70,21 +71,21 @@ function Memo({ character, onSaved }: { character: CharacterView; onSaved: (memo
   </label>;
 }
 
-/** 목록에 보스 추가(게임 스케줄러에 등록하지 않은 보스). 캐릭터 레벨로 입장할 수 없는 보스는 뺀다. */
-function AddBoss({ rows, level, onAdd }: { rows: BossRow[]; level: number | null; onAdd: (boss: Boss, difficulty: Difficulty) => void }) {
+/** 목록에 보스 추가(게임 스케줄러에 등록하지 않은 보스). 캐릭터 레벨로 입장할 수 없는 보스와 이벤트 기간이 끝난 보스는 뺀다. */
+function AddBoss({ rows, level, catalog, now, onAdd }: { rows: BossRow[]; level: number | null; catalog: Boss[]; now: number; onAdd: (boss: Boss, difficulty: Difficulty) => void }) {
   const shown = new Set(rows.map(row => row.boss.key));
-  const options = BOSSES.filter(boss => !shown.has(boss.key) && (level == null || level >= boss.level));
+  const options = catalog.filter(boss => !shown.has(boss.key) && (level == null || level >= boss.level) && !eventEnded(boss, now));
   const [key, setKey] = useState(""); const boss = options.find(item => item.key === key);
   const [difficulty, setDifficulty] = useState<Difficulty | "">("");
   if (!options.length) return null;
   return <div className="flex flex-wrap items-center gap-2">
     <select aria-label="추가할 보스" className={`${smallField} w-44`} value={key} onChange={event => { setKey(event.target.value); setDifficulty(""); }}>
       <option value="">보스 추가…</option>
-      {options.map(item => <option key={item.key} value={item.key}>{item.name}{item.cycle !== "weekly" ? ` (${CYCLE_LABEL[item.cycle]})` : ""}</option>)}
+      {options.map(item => <option key={item.key} value={item.key}>{item.name}{item.auto ? " (이벤트·자동 감지)" : item.cycle !== "weekly" ? ` (${CYCLE_LABEL[item.cycle]})` : ""}</option>)}
     </select>
     {boss && <select aria-label="난이도" className={`${smallField} w-28`} value={difficulty} onChange={event => setDifficulty(event.target.value as Difficulty)}>
       <option value="">난이도</option>
-      {boss.levels.map(item => <option key={item.difficulty} value={item.difficulty}>{DIFFICULTY_LABEL[item.difficulty]} · {eok(item.price)}</option>)}
+      {boss.levels.map(item => <option key={item.difficulty} value={item.difficulty}>{DIFFICULTY_LABEL[item.difficulty]}{boss.auto ? "" : ` · ${eok(item.price)}`}</option>)}
     </select>}
     <button className={smallPrimary} disabled={!boss || !difficulty} onClick={() => { if (boss && difficulty) { onAdd(boss, difficulty); setKey(""); setDifficulty(""); } }}>추가</button>
   </div>;
@@ -100,8 +101,18 @@ function HiddenBosses({ bosses, busy, onRestore }: { bosses: Boss[]; busy: strin
   </p>;
 }
 
-function BossTable({ rows, busy, onParty, onClear, onDifficulty, onRemove }: {
-  rows: BossRow[]; busy: string | null;
+/** 이벤트 공지에서 찾은 종료일. 공지 링크가 있으면 누르면 공지를 연다. 끝났지만 이번 주기 처치 때문에 남은 보스는 "이벤트 종료"로 보인다. */
+function EventDate({ boss, now }: { boss: Boss; now: number }) {
+  const endsAt = boss.event?.endsAt; if (endsAt == null) return null;
+  const ended = endsAt <= now; const label = ended ? "이벤트 종료" : eventUntil(endsAt);
+  const tone = `rounded-full px-2 py-0.5 text-[11px] font-semibold ${ended ? "bg-surface-3 text-ink-faint" : "bg-warning/15 text-warning"}`;
+  const title = `${new Date(endsAt).toLocaleString("ko-KR", { timeZone: "Asia/Seoul" })} 종료${boss.event?.title ? ` · ${boss.event.title}` : ""}`;
+  return boss.event?.url ? <a className={`${tone} hover:underline`} href={boss.event.url} target="_blank" rel="noreferrer" title={title}>{label}</a>
+    : <span className={tone} title={title}>{label}</span>;
+}
+
+function BossTable({ rows, busy, now, onParty, onClear, onDifficulty, onRemove }: {
+  rows: BossRow[]; busy: string | null; now: number;
   onParty: (row: BossRow, party: number) => void; onClear: (row: BossRow, cleared: boolean) => void;
   onDifficulty: (row: BossRow, difficulty: Difficulty) => void; onRemove: (row: BossRow) => void;
 }) {
@@ -118,7 +129,9 @@ function BossTable({ rows, busy, onParty, onClear, onDifficulty, onRemove }: {
             onChange={event => onDifficulty(row, event.target.value as Difficulty)} className="rounded-full border border-line bg-surface-2 px-1.5 py-0.5 text-[11px] font-semibold">
             {row.boss.levels.map(item => <option key={item.difficulty} value={item.difficulty}>{DIFFICULTY_LABEL[item.difficulty]}</option>)}
           </select> : <DifficultyChip difficulty={row.difficulty} />}
-          {row.boss.cycle === "season" && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{CYCLE_LABEL[row.boss.cycle]}</span>}
+          {row.boss.auto ? <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted" title={row.boss.note}>이벤트·자동 감지</span>
+            : row.boss.cycle === "season" && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{CYCLE_LABEL[row.boss.cycle]}</span>}
+          <EventDate boss={row.boss} now={now} />
         </p>
         <p className="mt-0.5 text-xs text-ink-faint">
           {[row.registered ? "게임 스케줄러 등록" : null, row.added ? "직접 추가" : null, row.overLimit ? `주간 ${WEEKLY_BOSS_LIMIT}마리 초과 · 수익 제외` : null].filter(Boolean).join(" · ")}
@@ -133,8 +146,9 @@ function BossTable({ rows, busy, onParty, onClear, onDifficulty, onRemove }: {
         </select>
       </label>
       <div className="col-start-3 row-start-1 text-right sm:col-start-auto sm:row-start-auto">
-        <p className={`text-sm font-bold tabular-nums ${row.cleared ? "text-accent" : ""}`} title={`${number(row.share)} 메소`}>{eok(row.share)}</p>
-        <p className="text-[11px] tabular-nums text-ink-faint">{row.partySize > 1 ? `${eok(row.price)} ÷ ${row.partySize}` : "솔로 정가"}</p>
+        {row.boss.auto ? <><p className="text-sm font-bold text-ink-faint" title={row.boss.note}>—</p><p className="text-[11px] text-ink-faint">가격 미정</p></> : <>
+          <p className={`text-sm font-bold tabular-nums ${row.cleared ? "text-accent" : ""}`} title={`${number(row.share)} 메소`}>{eok(row.share)}</p>
+          <p className="text-[11px] tabular-nums text-ink-faint">{row.partySize > 1 ? `${eok(row.price)} ÷ ${row.partySize}` : "솔로 정가"}</p></>}
       </div>
       <label className={`col-start-3 flex cursor-pointer items-center justify-end p-1 sm:col-start-auto ${fromApi ? "cursor-default" : ""}`}
         title={fromApi ? "넥슨 스케줄러에서 완료로 확인되었습니다." : "게임에서 잡았는데 아직 반영되지 않았으면 직접 체크하세요."}>
@@ -227,8 +241,10 @@ export default function BossPanel({ characters, nexonVersion, onCharactersChange
   const selected = characters.find(row => row.id === preferred)?.id ?? characters[0]?.id ?? null;
   function choose(id: string) { setPreferred(id); try { localStorage.setItem(TAB, id); } catch { /* 이번 화면에서만 */ } }
 
+  // 보스 목록: src/data/bosses.ts + 이벤트 기간 + 넥슨 스케줄러에서 자동으로 찾은 보스.
+  const catalog = useMemo(() => bossCatalog(data?.events ?? []), [data?.events]);
   const views = useMemo(() => new Map((data?.characters ?? []).map(row => [row.id, {
-    row, rows: bossRows(row.state, row.settings, row.clears, now), hidden: hiddenBosses(row.state, row.settings, row.clears, now) }])), [data, now]);
+    row, rows: bossRows(row.state, row.settings, row.clears, now, catalog), hidden: hiddenBosses(row.state, row.settings, row.clears, now, catalog) }])), [data, now, catalog]);
   const account = useMemo(() => {
     let cleared = 0, planned = 0, monthly = 0, done = 0, total = 0;
     for (const { rows } of views.values()) {
@@ -395,10 +411,11 @@ export default function BossPanel({ characters, nexonVersion, onCharactersChange
           {!view?.row.state?.weeklyStale && !!view?.row.state?.waiting?.length && <p className="mb-2 rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink-muted">
             {view.row.state.waiting.map(group => group === "weekly" ? "목요일" : "1일").join("·")} 초기화 뒤 아직 게임에 접속하지 않아 넥슨이 {view.row.state.waiting.map(group => group === "weekly" ? "지난주" : "지난달").join("·")} 클리어를 그대로 보내고 있습니다.
             그 클리어는 이번 {view.row.state.waiting.map(group => group === "weekly" ? "주" : "달").join("·")} 처치로 세지 않고, 게임에 접속하면 몇 분 뒤 이번 클리어가 반영됩니다.</p>}
-          <BossTable rows={view?.rows ?? []} busy={busy} onParty={onParty} onClear={onClear} onDifficulty={onDifficulty} onRemove={onRemove} />
+          <BossTable rows={view?.rows ?? []} busy={busy} now={now} onParty={onParty} onClear={onClear} onDifficulty={onDifficulty} onRemove={onRemove} />
           <HiddenBosses bosses={view?.hidden ?? []} busy={busy} onRestore={boss => void onRestore(boss)} />
-          <div className="mt-4 border-t border-line pt-4"><AddBoss rows={view?.rows ?? []} level={current.level} onAdd={(boss, difficulty) => void onAdd(boss, difficulty)} /></div>
-          <p className="mt-3 text-xs leading-relaxed text-ink-faint">게임의 스케줄러에 등록한 보스와 클리어 여부는 넥슨 Open API에서 5분마다 가져옵니다(게임 반영은 몇 분 늦을 수 있음). 아직 반영되지 않은 처치는 직접 체크하고, 실제로 잡지 않는 보스(이벤트가 끝난 시즌 보스 등)는 삭제하세요.
+          <div className="mt-4 border-t border-line pt-4"><AddBoss rows={view?.rows ?? []} level={current.level} catalog={catalog} now={now} onAdd={(boss, difficulty) => void onAdd(boss, difficulty)} /></div>
+          <p className="mt-3 text-xs leading-relaxed text-ink-faint">게임의 스케줄러에 등록한 보스와 클리어 여부는 넥슨 Open API에서 5분마다 가져옵니다(게임 반영은 몇 분 늦을 수 있음). 아직 반영되지 않은 처치는 직접 체크하고, 실제로 잡지 않는 보스는 삭제하세요.
+            이 사이트에 없는 이벤트·신규 보스는 게임 스케줄러에 나오면 자동으로 목록에 추가되고(가격 미정), 넥슨 이벤트 공지에서 찾은 기간이 끝나면 목록에서 빠집니다.
             주간 보스는 캐릭터당 {limit}마리까지 결정석을 팔 수 있어 몫이 큰 순서로 {limit}마리만 예상 수익에 넣습니다.</p>
         </section>
         {/* 넓은 화면에서는 캐릭터 정보 아래 빈 곳, 좁은 화면에서는 보스 목록 아래. */}

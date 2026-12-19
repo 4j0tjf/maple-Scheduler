@@ -23,7 +23,12 @@ export type Boss = {
   /** 최대 파티 인원. 대부분 6인이다. 난이도별로 다르면 levels에서 덮는다. */
   maxParty: number; partyOverride?: Partial<Record<Difficulty, number>>;
   levels: BossLevel[]; note?: string;
+  /** 넥슨 스케줄러에 나왔지만 이 파일에 없는 보스(이벤트·신규 보스). 가격을 몰라 0으로 둔다. */
+  auto?: boolean;
+  /** 이벤트 공지에서 찾은 기간. endsAt(UTC ms)이 지나면 보스 목록·가격표에서 뺀다. null이면 기간을 모른다. */
+  event?: BossEvent;
 };
+export type BossEvent = { endsAt: number | null; title: string | null; url: string | null };
 
 /** 백만 단위 → 메소. 16.1 × 1e6 같은 소수 곱은 오차가 생기므로 반올림한다. */
 const m = (value: number) => Math.round(value * 1_000_000);
@@ -91,6 +96,8 @@ const byName = new Map<string, string>();
 for (const boss of BOSSES) { byName.set(comparable(boss.name), boss.key); byName.set(comparable(boss.short), boss.key); }
 byName.set(comparable("메이린"), "meirin");
 export const bossKeyOfName = (name: string) => byName.get(comparable(name)) ?? null;
+/** 이 파일에 없는 보스(넥슨 스케줄러 content_name)의 key. 같은 이름이면 띄어쓰기가 달라도 같은 key다. */
+export const autoBossKey = (name: string) => `event-${comparable(name)}`;
 export const levelOf = (boss: Boss, difficulty: string | null | undefined) => boss.levels.find(level => level.difficulty === difficulty);
 export const maxPartyOf = (boss: Boss, difficulty: string | null | undefined) => boss.partyOverride?.[difficulty as Difficulty] ?? boss.maxParty;
 export const isDifficulty = (value: unknown): value is Difficulty => typeof value === "string" && (DIFFICULTIES as string[]).includes(value);

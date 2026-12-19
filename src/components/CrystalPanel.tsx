@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { BOSSES, CYCLE_LABEL, maxPartyOf, PRICE_BASIS, shareOf, topPrice, type Cycle } from "@/data/bosses";
+import { useEffect, useMemo, useState } from "react";
+import { CYCLE_LABEL, maxPartyOf, PRICE_BASIS, shareOf, topPrice, type Cycle } from "@/data/bosses";
+import { api } from "@/services/client";
+import { bossCatalog, eventEnded, eventUntil, type EventBossView } from "@/services/event-bosses";
 import BossIcon from "./BossIcon";
 import { DifficultyChip } from "./BossPanel";
 import { card, eok, number } from "./ui";
@@ -19,10 +21,18 @@ const SECTIONS: { cycle: Cycle; title: string; note: string }[] = [
 
 /**
  * 주간보스 결정석 가격 탭. 보스·난이도별 1인 판매가와 파티 인원으로 나눈 몫을 보여준다.
- * 로그인하지 않아도 볼 수 있다.
+ * 로그인하지 않아도 볼 수 있다. 이벤트 기간이 끝난 시즌 보스는 빼고, 진행 중이면 종료일을 붙인다(/api/event-bosses).
  */
 export default function CrystalPanel() {
   const [party, setParty] = useState(1); const [sort, setSort] = useState<"price" | "boss">("boss");
+  const [events, setEvents] = useState<{ now: number; events: EventBossView[] } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    // 못 받으면 기간 없이 모든 보스를 보여 준다.
+    api<{ now: number; events: EventBossView[] }>("/api/event-bosses").then(data => { if (alive) setEvents(data); }, () => {});
+    return () => { alive = false; };
+  }, []);
+  const catalog = useMemo(() => bossCatalog(events?.events ?? []).filter(boss => !boss.auto && !(events && eventEnded(boss, events.now))), [events]);
   return <div className="min-w-0 space-y-6">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
@@ -43,7 +53,8 @@ export default function CrystalPanel() {
     </header>
 
     {SECTIONS.map(section => {
-      const bosses = BOSSES.filter(boss => boss.cycle === section.cycle);
+      const bosses = catalog.filter(boss => boss.cycle === section.cycle);
+      if (!bosses.length) return null;
       const sorted = sort === "price" ? [...bosses].sort((a, b) => topPrice(b) - topPrice(a)) : bosses;
       return <section key={section.cycle} className={card} aria-labelledby={`crystal-${section.cycle}`}>
         <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -70,6 +81,8 @@ export default function CrystalPanel() {
                     <span className="block truncate font-semibold" title={boss.name}>{boss.name}</span>
                     <span className="block text-xs tabular-nums text-ink-faint">Lv.{boss.level} · 최대 {boss.maxParty}인{boss.partyOverride ? "*" : ""}</span>
                     {boss.cycle !== "weekly" && <span className="mt-1 inline-block rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{CYCLE_LABEL[boss.cycle]}</span>}
+                    {boss.event?.endsAt != null && <span className="ml-1 mt-1 inline-block rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning"
+                      title={boss.event.title ? `이벤트 공지: ${boss.event.title}` : undefined}>{eventUntil(boss.event.endsAt)}</span>}
                     {boss.note && <span className="mt-1 block whitespace-normal text-xs text-ink-faint">{boss.note}</span>}
                   </span>
                 </span>

@@ -1,4 +1,5 @@
-import { BOSSES, bossKeyOfName, findBoss, isDifficulty, levelOf, maxPartyOf, shareOf, WEEKLY_BOSS_LIMIT, type Boss, type Cycle, type Difficulty } from "@/data/bosses";
+import { autoBossKey, BOSSES, bossKeyOfName, findBoss, isDifficulty, levelOf, maxPartyOf, shareOf, WEEKLY_BOSS_LIMIT, type Boss, type Cycle, type Difficulty } from "@/data/bosses";
+import { autoDifficulty, eventEnded } from "./event-bosses";
 import { addDays, koreaDate, periodOf } from "./period";
 
 /**
@@ -94,13 +95,18 @@ export type BossRow = {
   period: string;
 };
 
+/** 그 보스의 API 항목. 자동 감지 보스(이름이 맞지 않은 항목)는 이름으로 만든 key로 찾고, 모르는 난이도는 노멀로 본다. */
+function entriesOf(list: ApiBoss[], boss: Boss) {
+  return list.filter(entry => (entry.boss ?? autoBossKey(entry.name)) === boss.key)
+    .map(entry => boss.auto ? { ...entry, difficulty: autoDifficulty(entry.difficulty) } : entry)
+    .filter(entry => isDifficulty(entry.difficulty));
+}
 /** 그 주기의 API 완료·등록 정보. 지난 주기에 받은 응답의 완료 표시는 쓰지 않는다. */
 export function apiFor(state: BossState | null, boss: Boss, now: number) {
   if (!state) return { registered: undefined, complete: undefined };
   const same = periodOf(boss.cycle, state.fetchedAt) === periodOf(boss.cycle, now);
-  const registeredEntries = (state.weeklyStale ? state.registrationFallback?.bosses ?? [] : state.bosses)
-    .filter(entry => entry.boss === boss.key && isDifficulty(entry.difficulty));
-  const entries = state.bosses.filter(entry => entry.boss === boss.key && isDifficulty(entry.difficulty));
+  const registeredEntries = entriesOf(state.weeklyStale ? state.registrationFallback?.bosses ?? [] : state.bosses, boss);
+  const entries = entriesOf(state.bosses, boss);
   const priced = (list: ApiBoss[]) => list.sort((a, b) => (levelOf(boss, b.difficulty)?.price ?? 0) - (levelOf(boss, a.difficulty)?.price ?? 0))[0];
   return { registered: priced(registeredEntries.filter(entry => entry.registered)), complete: same && !state.weeklyStale ? priced(entries.filter(entry => entry.complete)) : undefined };
 }
@@ -108,14 +114,16 @@ export function apiFor(state: BossState | null, boss: Boss, now: number) {
 /**
  * 캐릭터의 보스 목록. 게임 스케줄러에 등록한 보스, 이번 주기에 처치한 보스, 직접 추가한 보스를 모은다.
  * 난이도는 처치한 난이도 → 직접 고른 난이도 → 게임에 등록한 난이도 순서로 정한다.
+ * catalog는 보스 목록(bossCatalog: 이벤트 기간·자동 감지 보스 포함)이다. 이벤트 기간이 지난 보스는 이번 주기에 잡은 기록이 없으면 뺀다.
  */
-export function bossRows(state: BossState | null, settings: Record<string, BossSettingView>, clears: Record<string, BossClearView>, now: number): BossRow[] {
+export function bossRows(state: BossState | null, settings: Record<string, BossSettingView>, clears: Record<string, BossClearView>, now: number, catalog: Boss[] = BOSSES): BossRow[] {
   const rows: BossRow[] = [];
-  for (const boss of BOSSES) {
+  for (const boss of catalog) {
     const period = periodOf(boss.cycle, now);
     const api = apiFor(state, boss, now);
     const setting = settings[boss.key]; const clear = clears[boss.key]?.period === period ? clears[boss.key] : undefined;
     if (setting?.hidden || (!api.registered && !api.complete && !setting?.added && !clear)) continue;
+    if (eventEnded(boss, now) && !api.complete && !clear) continue;
     const pick = [clear?.difficulty, api.complete?.difficulty, setting?.difficulty, api.registered?.difficulty].find(value => isDifficulty(value) && levelOf(boss, value));
     if (!pick) continue;
     const difficulty = pick as Difficulty;
@@ -137,14 +145,16 @@ export function bossRows(state: BossState | null, settings: Record<string, BossS
 }
 
 /**
- * 목록에서 삭제했지만 넥슨 스케줄러 등록·이번 주기 처치 때문에 원래는 목록에 나올 보스(되돌리기 버튼용).
+ * 목록에서 삭제했지만 넥슨 스케줄러 등록·이번 주기 처치 때문에 원래는 목록에 나올 보스(되돌리기 버튼용). catalog는 bossRows와 같다.
  * 여기서 빠진 보스는 삭제 표시가 더는 필요 없으므로 동기화할 때 지운다. 그래야 나중에 게임에서 다시 등록하면 목록에 다시 나온다.
  */
-export function hiddenBosses(state: BossState | null, settings: Record<string, Pick<BossSettingView, "hidden">>, clears: Record<string, Pick<BossClearView, "period">>, now: number): Boss[] {
-  return BOSSES.filter(boss => {
+export function hiddenBosses(state: BossState | null, settings: Record<string, Pick<BossSettingView, "hidden">>, clears: Record<string, Pick<BossClearView, "period">>, now: number, catalog: Boss[] = BOSSES): Boss[] {
+  return catalog.filter(boss => {
     if (!settings[boss.key]?.hidden) return false;
     const api = apiFor(state, boss, now);
-    return !!api.registered || !!api.complete || clears[boss.key]?.period === periodOf(boss.cycle, now);
+    const cleared = !!api.complete || clears[boss.key]?.period === periodOf(boss.cycle, now);
+    // 이벤트가 끝난 보스는 목록에 원래 나오지 않으므로 되돌릴 것도 없다.
+    return cleared || (!!api.registered && !eventEnded(boss, now));
   });
 }
 

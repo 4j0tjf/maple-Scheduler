@@ -3,6 +3,7 @@ import { accountKey } from "./character-sync";
 import { mapLimited, singleFlight } from "./async-work";
 import { prisma } from "@/lib/prisma";
 import { readSchedulerState, type BossState } from "./boss-plan";
+import { refreshEventNoticesWithAnyKey } from "./event-sync";
 import { recordApiClears, settle } from "./character-sync";
 import { keyRejected, NexonError, nexonError, nexonGet } from "./nexon";
 import { isPeriodEnd, pastDays } from "./period";
@@ -76,6 +77,7 @@ export const backfillBosses = singleFlight(() => performBackfill());
 const timer = globalThis as unknown as { bossBackfill?: NodeJS.Timeout };
 /**
  * 서버가 켜질 때 한 번(30초 뒤), 그 뒤 1시간마다 백필한다. 서버 로그에 받은 건수와 오류만 남긴다.
+ * 같은 때 넥슨 이벤트 공지도 확인해 이벤트 보스의 기간을 갱신한다(실패해도 백필 재시도 간격에는 넣지 않는다).
  * 계정이 나중에 키를 등록할 수 있어 키가 있는 계정이 없어도 타이머는 켜 둔다(그때는 DB 조회 한 번으로 끝난다).
  */
 export function startBossBackfill() {
@@ -89,6 +91,8 @@ export function startBossBackfill() {
       for (const { account, reason } of result.failed) console.error(`[보스 기록] ${account}: ${reason}`);
       retry = result.failed.length > 0 || result.pending > 0;
     } catch { retry = true; console.error("[보스 기록] 백필 실패. 다음 실행에서 재시도합니다."); }
+    try { await refreshEventNoticesWithAnyKey(); }
+    catch (error) { console.error("[이벤트 보스] 공지 확인 실패", error instanceof Error ? error.message : error); }
     failures = retry ? Math.min(failures + 1, 5) : 0;
     timer.bossBackfill = setTimeout(run, retry ? Math.min(60_000 * 2 ** (failures - 1), 15 * 60_000) : HOUR);
     timer.bossBackfill.unref();

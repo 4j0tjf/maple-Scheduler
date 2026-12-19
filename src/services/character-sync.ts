@@ -4,7 +4,9 @@ import { readAccountKey } from "./nexon-key-store";
 import { prisma } from "@/lib/prisma";
 import { BOSSES, findBoss, levelOf, shareOf } from "@/data/bosses";
 import { apiFor, groupOf, hiddenBosses, judgeState, readSchedulerState, settleState, type BossState, type Group } from "./boss-plan";
+import { eventCatalog, noteEventBosses } from "./event-sync";
 import { findOcid, NexonError, nexonError, nexonGet, readBasic, type CharacterBasic } from "./nexon";
+import { findIn } from "./event-bosses";
 import { addDays, koreaDate, monthStart, pastDays, periodOf, weekStart } from "./period";
 
 /** 같은 캐릭터의 보스 상태는 이 시간 동안 저장본을 쓴다. 넥슨 데이터도 몇 분 늦게 반영된다. */
@@ -52,6 +54,8 @@ export async function syncCharacter(row: Row, key: string, force: boolean, now =
       await prisma.character.update({ where: { id: row.id }, data: basicData(basic, at) });
     }
     const raw = readSchedulerState(await nexonGet(`/scheduler/character-state?ocid=${encodeURIComponent(ocid)}`, key), now);
+    // 보스 목록(src/data/bosses.ts)에 없는 보스는 이벤트·신규 보스로 저장한다. 실패해도 동기화는 계속한다.
+    await noteEventBosses(raw, now).catch(error => console.error("[이벤트 보스] 저장 실패", error instanceof Error ? error.message : error));
     const saved = await prisma.character.findUnique({ where: { id: row.id }, select: { activeDay: true, bossState: true } });
     const stored = (saved?.bossState ?? null) as BossState | null;
     const history = raw.weeklyStale ? await prisma.bossSnapshot.findMany({
@@ -117,7 +121,7 @@ export async function recordApiClears(characterId: string, state: BossState, now
   }
 }
 /**
- * 목록에서 삭제한 보스가 넥슨 스케줄러에서도 빠지고 이번 주기 처치도 없으면 삭제 표시를 지운다.
+ * 목록에서 삭제한 보스가 넥슨 스케줄러에서도 빠지고(또는 이벤트 기간이 지나고) 이번 주기 처치도 없으면 삭제 표시를 지운다.
  * 그래야 다음 시즌처럼 게임에서 다시 등록했을 때 목록에 다시 나온다. 축약 응답(weeklyStale)은 믿지 않으므로 그대로 둔다.
  * 지금 상태로만 판단한다(지난 날짜 조회 결과로 부르면 지금도 등록된 보스가 풀릴 수 있다).
  */
@@ -125,9 +129,11 @@ async function releaseHidden(characterId: string, state: BossState, now: number)
   if (state.weeklyStale) return;
   const hidden = (await prisma.bossSetting.findMany({ where: { characterId, hidden: true }, select: { boss: true } })).map(row => row.boss);
   if (!hidden.length) return;
+  // 자동 감지 보스와 이벤트 기간도 화면과 같은 보스 목록으로 판단한다(아니면 삭제한 자동 감지 보스가 매번 풀린다).
+  const catalog = await eventCatalog();
   const clears = (await prisma.bossClear.findMany({ where: { characterId, boss: { in: hidden }, period: { in: [weekStart(now), monthStart(now)] } }, select: { boss: true, period: true } }))
-    .filter(row => row.period === periodOf(findBoss(row.boss)?.cycle ?? "weekly", now));
-  const listed = new Set(hiddenBosses(state, Object.fromEntries(hidden.map(boss => [boss, { hidden: true }])), Object.fromEntries(clears.map(row => [row.boss, row])), now).map(boss => boss.key));
+    .filter(row => row.period === periodOf(findIn(catalog, row.boss)?.cycle ?? "weekly", now));
+  const listed = new Set(hiddenBosses(state, Object.fromEntries(hidden.map(boss => [boss, { hidden: true }])), Object.fromEntries(clears.map(row => [row.boss, row])), now, catalog).map(boss => boss.key));
   const release = hidden.filter(boss => !listed.has(boss));
   if (release.length) await prisma.bossSetting.updateMany({ where: { characterId, boss: { in: release }, hidden: true }, data: { hidden: false } });
 }
