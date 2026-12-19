@@ -16,7 +16,7 @@ Copy-Item "C:\Users\user\Downloads\검은마법사.webp" "public\bosses\black_ma
 - 크기: 정사각형 64~128px 권장. 원으로 잘라 보여준다.
 - 다시 빌드하거나 서비스를 재시작할 필요 없이 브라우저를 새로고침하면 보인다. 같은 이름의 파일을 바꿔 넣었으면 브라우저가 1시간 동안 예전 그림을 기억할 수 있다(강력 새로고침 Ctrl+F5).
 - 인식된 파일 목록: `/scheduler/api/boss-icons` 를 열면 `{ "icons": { "lucid": "lucid.png", … } }`로 보인다.
-- 이 폴더의 이미지는 `.gitignore`로 저장소에 올라가지 않는다(게임 이미지 저작권은 NEXON).
+- `hilde.png`만 저장소에 포함한다. 나머지 보스 이미지는 `.gitignore`로 제외하므로 각 서버에 따로 넣는다. 게임 이미지 저작권은 NEXON에 있다.
 
 ## 보스 key
 
@@ -48,3 +48,4 @@ Copy-Item "C:\Users\user\Downloads\검은마법사.webp" "public\bosses\black_ma
 | jupiter | 유피테르 |
 | black_mage | 검은 마법사 |
 | meirin | 시즌 보스 메이린 |
+| hilde | 시즌 보스 힐데 (자동 감지 키 `event-시즌보스힐데`와 같은 파일 사용) |
