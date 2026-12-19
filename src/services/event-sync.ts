@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/lib/prisma";
-import { BOSSES } from "@/data/bosses";
+import { BOSSES, findBoss } from "@/data/bosses";
 import type { BossState } from "./boss-plan";
 import { bossCatalog, matchEvent, nameVariants, noticeText, readNoticeList, unknownBosses, type EventBossView } from "./event-bosses";
 import { keyRejected, nexonGet } from "./nexon";
@@ -62,13 +62,13 @@ export async function matchEventBosses(now = Date.now()) {
   const stored = new Set(rows.map(row => row.key));
   const targets = [
     ...BOSSES.filter(boss => boss.cycle === "season").map(boss => ({ key: boss.key, name: boss.name, auto: false, variants: nameVariants(boss.name, boss.short) })),
-    ...rows.filter(row => row.auto).map(row => ({ key: row.key, name: row.name, auto: true, variants: nameVariants(row.name) })),
+    ...rows.filter(row => row.auto && !findBoss(row.key)).map(row => ({ key: row.key, name: row.name, auto: true, variants: nameVariants(row.name) })),
   ];
   for (const target of targets) {
     const match = matchEvent(target.variants, lite);
     const data = { endsAt: match ? new Date(match.endsAt) : null, noticeId: match?.noticeId ?? null, noticeTitle: match?.title ?? null,
       noticeUrl: match?.url || null, matchedAt: new Date(now) };
-    if (stored.has(target.key)) await prisma.eventBoss.update({ where: { key: target.key }, data });
+    if (stored.has(target.key)) await prisma.eventBoss.update({ where: { key: target.key }, data: { ...data, auto: target.auto } });
     else if (match) await prisma.eventBoss.create({ data: { key: target.key, name: target.name, auto: false, ...data } });
   }
 }

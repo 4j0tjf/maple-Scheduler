@@ -54,6 +54,36 @@ const findBossIn = (catalog: ReturnType<typeof bossCatalog>, key: string) => cat
 const view = (patch: Partial<EventBossView> & { key: string; name: string }): EventBossView =>
   ({ auto: false, cycle: "weekly", difficulties: [], endsAt: null, title: null, url: null, ...patch });
 
+test("힐데는 기존 이벤트 키와 기간을 유지하고 주간 보스와 가격표에 같은 1인 보상을 표시한다", () => {
+  const name = "시즌 보스 힐데"; const key = autoBossKey(name);
+  const endsAt = Date.parse("2027-03-17T23:59:00+09:00");
+  const catalog = bossCatalog([view({ key, name, auto: true, difficulties: ["normal"], endsAt })]);
+  const listed = priceBosses(catalog, NOW).filter(boss => boss.key === key);
+  assert.equal(listed.length, 1);
+  const [boss] = listed;
+  assert.ok(!boss.auto);
+  assert.equal(boss.event?.endsAt, endsAt);
+  assert.equal(boss.cycle, "season");
+  assert.ok(addableBosses(catalog, new Set(), NOW).includes(boss));
+  assert.ok(!addableBosses(catalog, new Set(), endsAt).includes(boss));
+  assert.deepEqual(boss.levels, [
+    { difficulty: "normal", price: 200_000_000 }, { difficulty: "hard", price: 450_000_000 },
+    { difficulty: "extreme", price: 750_000_000 },
+  ]);
+  for (const { difficulty, price } of boss.levels) {
+    const state = scheduler([item(name, difficulty, true, true)]);
+    assert.equal(state.bosses.find(entry => entry.name === name)?.boss, key);
+    const rows = bossRows(state, {}, {}, NOW, catalog).filter(row => row.boss.key === key);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].maxParty, 1);
+    assert.deepEqual(bossTotals(rows).weekly, { planned: price, cleared: price, count: 0, clearedCount: 0 });
+  }
+  const old = scheduler([item(name, "normal", true)]);
+  old.bosses = old.bosses.map(entry => entry.name === name ? { ...entry, boss: null, cycle: "weekly" } : entry);
+  const settings = { [key]: { added: false, difficulty: "hard", partySize: 3 } };
+  assert.equal(bossRows(old, settings, {}, NOW, catalog).find(row => row.boss.key === key)?.share, 450_000_000);
+});
+
 test("공지 본문: 태그·스크립트를 빼고 이미지 대체 글자와 엔티티를 살려 이름 찾기용 글자로 만든다", () => {
   const text = noticeText("[이벤트] 겨울 시즌", `<style>.a{color:red}</style><p>시즌&nbsp;보스 <b>메이린</b>을 처치하세요</p>
     <img src="x.png" alt="이벤트 보스 &quot;설원의 여왕&quot;"><script>var 가짜보스 = 1;</script>&#xD14C;&#49828;&#xD2B8;`);

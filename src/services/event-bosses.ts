@@ -28,7 +28,8 @@ export const autoDifficulty = (value: string): Difficulty => isDifficulty(value)
  */
 export function bossCatalog(events: EventBossView[]): Boss[] {
   const info = (event: EventBossView): BossEvent => ({ endsAt: event.endsAt, title: event.title, url: event.url });
-  const byKey = new Map(events.filter(event => !event.auto).map(event => [event.key, event]));
+  // 가격 등록 전에 자동 감지된 시즌 보스도 기존 공지 기간을 이어받는다.
+  const byKey = new Map(events.map(event => [event.key, event]));
   const known = BOSSES.map(boss => { const event = byKey.get(boss.key); return event ? { ...boss, event: info(event) } : boss; });
   const auto = events.filter(event => event.auto && !findBoss(event.key)).map((event): Boss => {
     const seen = new Set(event.difficulties.map(autoDifficulty));

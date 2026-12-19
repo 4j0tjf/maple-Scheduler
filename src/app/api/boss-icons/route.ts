@@ -1,11 +1,11 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { autoBossKey, BOSSES } from "@/data/bosses";
+import { BOSSES, HILDE_KEY } from "@/data/bosses";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 // 자동 감지된 시즌 보스는 기존 기록의 key를 유지하고 아이콘만 영문 파일명에 연결한다.
-const EVENT_ICONS = new Map([["hilde", autoBossKey("시즌 보스 힐데")]]);
+const EVENT_ICONS = new Map([["hilde", HILDE_KEY]]);
 const KEYS = new Set([...BOSSES.map(boss => boss.key), ...EVENT_ICONS.keys()]);
 const TYPES: Record<string, string> = { ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif" };
 const MAX_BYTES = 2_000_000;

@@ -147,7 +147,7 @@ function BossTable({ rows, busy, now, onParty, onClear, onDifficulty, onRemove }
       <div className="col-start-3 row-start-1 text-right sm:col-start-auto sm:row-start-auto">
         {row.boss.auto ? <><p className="text-sm font-bold text-ink-faint" title={row.boss.note}>—</p><p className="text-[11px] text-ink-faint">가격 미정</p></> : <>
           <p className={`text-sm font-bold tabular-nums ${row.cleared ? "text-accent" : ""}`} title={`${number(row.share)} 메소`}>{eok(row.share)}</p>
-          <p className="text-[11px] tabular-nums text-ink-faint">{row.partySize > 1 ? `${eok(row.price)} ÷ ${row.partySize}` : "솔로 정가"}</p></>}
+          <p className="text-[11px] tabular-nums text-ink-faint">{row.boss.cycle === "season" ? "시즌 보상" : row.partySize > 1 ? `${eok(row.price)} ÷ ${row.partySize}` : "솔로 정가"}</p></>}
       </div>
       <label className={`col-start-3 flex cursor-pointer items-center justify-end p-1 sm:col-start-auto ${fromApi ? "cursor-default" : ""}`}
         title={fromApi ? "넥슨 스케줄러에서 완료로 확인되었습니다." : "게임에서 잡았는데 아직 반영되지 않았으면 직접 체크하세요."}>

@@ -5,6 +5,7 @@ import { CYCLE_LABEL, maxPartyOf, PRICE_BASIS, shareOf, topPrice, type Cycle } f
 import { api } from "@/services/client";
 import { bossCatalog, priceBosses, type EventBossView } from "@/services/event-bosses";
 import BossIcon from "./BossIcon";
+import { useLootPreview } from "./LootPreview";
 import { DifficultyChip, EventDate } from "./BossPanel";
 import { card, eok, number } from "./ui";
 
@@ -16,15 +17,16 @@ const change = (price: number, previous: number | undefined) => {
 const SECTIONS: { cycle: Cycle; title: string; note: string }[] = [
   { cycle: "weekly", title: "주간 보스", note: "매주 목요일 0시 초기화 · 캐릭터당 12마리까지 판매" },
   { cycle: "monthly", title: "월간 보스", note: "매월 1일 0시 초기화" },
-  { cycle: "season", title: "시즌·이벤트 보스", note: "주간 12마리 제한과 별도 · 이벤트 보스는 넥슨 스케줄러에서 자동으로 추가되고 가격은 아직 모릅니다" },
+  { cycle: "season", title: "시즌·이벤트 보스", note: "주간 12마리 제한과 별도 · 가격 미정인 보스는 수익에서 제외됩니다" },
 ];
 
 /**
  * 주간보스 결정석 가격 탭. 보스·난이도별 1인 판매가와 파티 인원으로 나눈 몫을 보여준다.
- * 로그인하지 않아도 볼 수 있다. 시즌 보스(메이린)는 항상 남기고, 넥슨 스케줄러에서 자동 감지한 이벤트 보스는 가격 미정으로 추가했다가
+ * 로그인하지 않아도 볼 수 있다. 가격이 등록된 시즌 보스는 항상 남기고, 넥슨 스케줄러에서 자동 감지한 이벤트 보스는 가격 미정으로 추가했다가
  * 이벤트 기간이 끝나면 뺀다. 이벤트 공지에서 찾은 종료일을 보스 이름 옆에 붙인다(/api/event-bosses).
  */
 export default function CrystalPanel() {
+  const loot = useLootPreview();
   const [party, setParty] = useState(1); const [sort, setSort] = useState<"price" | "boss">("boss");
   const [events, setEvents] = useState<{ now: number; events: EventBossView[] } | null>(null);
   useEffect(() => {
@@ -36,10 +38,12 @@ export default function CrystalPanel() {
   const now = events?.now ?? 0;
   const catalog = useMemo(() => priceBosses(bossCatalog(events?.events ?? []), now), [events, now]);
   return <div className="min-w-0 space-y-6">
+    {loot.popup}
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">결정석 <span className="text-accent">가격</span></h1>
         <p className="mt-1 text-sm text-ink-muted">강렬한 힘의 결정 판매가 · {PRICE_BASIS}</p>
+        <p className="mt-1 text-xs text-ink-faint">보스나 난이도에 마우스를 올리거나 탭하면 주요 물욕템을 볼 수 있습니다.</p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <div role="radiogroup" aria-label="파티 인원" className="flex items-center gap-1 rounded-xl border border-line bg-surface-1 p-1 shadow-card">
@@ -72,33 +76,36 @@ export default function CrystalPanel() {
             <th scope="col" className="px-3 py-2 text-right font-semibold">{party}인 파티 몫</th>
             <th scope="col" className="px-3 py-2 text-right font-semibold">9/17 대비</th>
           </tr></thead>
-          <tbody>{sorted.map(boss => boss.levels.map((level, index) => {
+          {sorted.map(boss => <tbody key={boss.key} className="hover:bg-surface-2 focus-within:bg-surface-2">{boss.levels.map((level, index) => {
             const max = maxPartyOf(boss, level.difficulty); const size = Math.min(party, max);
             return <tr key={`${boss.key}-${level.difficulty}`} className={index === boss.levels.length - 1 ? "border-b border-line" : ""}>
               {index === 0 && <th scope="rowgroup" rowSpan={boss.levels.length} className="py-2.5 pr-3 align-middle font-normal">
-                <span className="flex items-center gap-2.5">
-                  {/* 아이콘은 난이도 수와 관계없이 같은 크기로 둔다. 크기가 다르면 이름 시작 위치가 들쭉날쭉해진다. */}
+                <button {...loot.trigger(boss)} className="flex w-full items-center gap-2.5 rounded-lg text-left enabled:cursor-help enabled:hover:text-accent focus-visible:outline-2 focus-visible:outline-accent">
                   <BossIcon boss={boss} size="md" />
                   <span className="min-w-0">
-                    <span className="block truncate font-semibold" title={boss.name}>{boss.name}</span>
+                    <span className="block truncate font-semibold">{boss.name}</span>
                     <span className="block text-xs tabular-nums text-ink-faint">{boss.auto ? "레벨·인원 미확인" : `Lv.${boss.level} · 최대 ${boss.maxParty}인${boss.partyOverride ? "*" : ""}`}</span>
-                    <span className="mt-1 flex flex-wrap gap-1">
-                      {boss.auto ? <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted" title={boss.note}>이벤트·자동 감지</span>
-                        : boss.cycle !== "weekly" && <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted">{CYCLE_LABEL[boss.cycle]}</span>}
-                      {events && <EventDate boss={boss} now={now} />}
-                    </span>
-                    {boss.note && <span className="mt-1 block whitespace-normal text-xs text-ink-faint">{boss.note}</span>}
                   </span>
-                </span>
+                </button>
+                {(boss.auto || boss.cycle !== "weekly") && <span className="mt-1 flex flex-wrap gap-1 sm:pl-[54px]">
+                  <span className="rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted" title={boss.auto ? boss.note : undefined}>
+                    {boss.auto ? "이벤트·자동 감지" : CYCLE_LABEL[boss.cycle]}
+                  </span>
+                  {events && <EventDate boss={boss} now={now} />}
+                </span>}
+                {boss.note && <span className="mt-1 block whitespace-normal text-xs text-ink-faint sm:pl-[54px]">{boss.note}</span>}
               </th>}
-              <td className="px-3 py-2.5"><DifficultyChip difficulty={level.difficulty} /></td>
+              <td className="px-3"><button {...loot.trigger(boss, level.difficulty)}
+                className="rounded-lg py-2.5 enabled:cursor-help focus-visible:outline-2 focus-visible:outline-accent">
+                <DifficultyChip difficulty={level.difficulty} />
+              </button></td>
               {boss.auto ? <><td className="px-3 py-2.5 text-right text-xs text-ink-faint" title={boss.note}>가격 미정</td><td className="px-3 py-2.5 text-right text-ink-faint">—</td></> : <>
                 <td className="px-3 py-2.5 text-right tabular-nums" title={`${number(level.price)} 메소`}>{eok(level.price)}</td>
                 <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-accent" title={`${number(shareOf(level.price, size))} 메소`}>
                   {eok(shareOf(level.price, size))}{size < party && <span className="ml-1 text-[11px] font-normal text-ink-faint">({max}인)</span>}</td></>}
               <td className="px-3 py-2.5 text-right text-xs tabular-nums">{change(level.price, level.previous)}</td>
             </tr>;
-          }))}</tbody>
+          })}</tbody>)}
         </table></div>
         {section.cycle === "weekly" && <p className="mt-3 text-xs text-ink-faint">* 익스트림 스우는 최대 2인. 파티 몫은 1인 판매가 ÷ 인원에서 소수점을 버린 값입니다. 9/17 대비는 2026-09-17 패치 전 가격과 비교한 변동입니다(검은 마법사는 2026-10-01 적용).</p>}
       </section>;

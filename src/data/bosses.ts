@@ -32,6 +32,8 @@ export type BossEvent = { endsAt: number | null; title: string | null; url: stri
 
 /** 백만 단위 → 메소. 16.1 × 1e6 같은 소수 곱은 오차가 생기므로 반올림한다. */
 const m = (value: number) => Math.round(value * 1_000_000);
+// 자동 감지 시 저장된 설정·처치·이벤트 기간을 그대로 사용한다.
+export const HILDE_KEY = "event-시즌보스힐데";
 export const BOSSES: Boss[] = [
   // 사용자가 저장한 나무위키 보스 목록 HTML의 등장 순서. 가격표·캐릭터 보스 목록·추가 목록이 함께 쓴다.
   { key: "zakum", name: "자쿰", short: "자쿰", cycle: "weekly", level: 90, maxParty: 6, levels: [{ difficulty: "chaos", price: 4_040_000, previous: 8_080_000 }] },
@@ -83,6 +85,10 @@ export const BOSSES: Boss[] = [
   { key: "meirin", name: "시즌 보스 메이린", short: "메이린", cycle: "season", level: 270, maxParty: 1,
     note: "결정석이 아니라 황금 메소 주머니(1개 1,000만 메소) 가치로 계산합니다.", levels: [
       { difficulty: "normal", price: m(300) }, { difficulty: "hard", price: m(600) }] },
+  // Etc/BossParty.img/42/*/seasonBossReward · 황금 메소 주머니(2024309)
+  { key: HILDE_KEY, name: "시즌 보스 힐데", short: "힐데", cycle: "season", level: 270, maxParty: 1,
+    note: "황금 메소 주머니 1개당 1,000만 메소로 계산합니다. 노멀 20개 · 하드 45개 · 익스트림 75개", levels: [
+      { difficulty: "normal", price: m(200) }, { difficulty: "hard", price: m(450) }, { difficulty: "extreme", price: m(750) }] },
 ];
 
 /**
