@@ -16,6 +16,7 @@
     "maps:import": "tsx scripts/import-maps.ts",
     "hunt:import": "tsx scripts/import-hunt.ts",
     "account:reset": "tsx scripts/reset-password.ts",
+    "admin:token": "tsx scripts/prepare-admin-token.ts",
     "keys:prepare": "tsx scripts/prepare-key-encryption.ts",
     "keys:encrypt": "tsx scripts/encrypt-nexon-keys.ts"
   },
