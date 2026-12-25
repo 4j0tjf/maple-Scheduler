@@ -213,3 +213,18 @@ model EventBoss {
 
   @@map("event_bosses")
 }
+
+/// 관리자 화면(maple-market의 /admin)에서 한 계정 작업 기록. 비밀번호는 남기지 않는다.
+/// 계정이 지워져도 기록은 남도록 외래 키 대신 아이디를 적는다.
+model AdminAction {
+  id        String   @id @default(uuid())
+  /// Cloudflare Access로 로그인한 이메일. 서버 PC에서 직접 열었으면 "서버 PC".
+  actor     String
+  /// reset(비밀번호 초기화) · unlock(로그인 잠금 해제)
+  action    String
+  username  String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt(sort: Desc)])
+  @@map("admin_actions")
+}

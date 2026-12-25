@@ -1,12 +1,12 @@
 import { BASE_PATH } from "@/base-path";
 import { prisma } from "@/lib/prisma";
 import { Attempts, hashPassword, issueToken, normalizeUsername, PASSWORD, passwordValid, SESSION_MS, sessionCookie, USERNAME, verifyPassword } from "@/services/accounts";
+import { loginFailures as failures } from "@/services/login-limits";
 import { clientAddress, denied, json, LOGIN_REQUIRED, readJson, sameSite, secureRequest, sessionAccount } from "@/services/access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// 아이디별 비밀번호 실패 5회/10분, 접속 주소별 가입 5회/1시간.
-const failures = new Attempts(5, 10 * 60_000);
+// 접속 주소별 가입 5회/1시간. 아이디별 비밀번호 실패 제한은 login-limits.ts에 있다(관리자 화면에서 풀 수 있게).
 const signups = new Attempts(5, 3600_000);
 
 /** 지금 로그인한 계정. 로그인 전이면 account: null(200)이다. */
