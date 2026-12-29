@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { isDifficulty, levelOf, maxPartyOf } from "@/data/bosses";
 import { denied, json, LOGIN_REQUIRED, readJson, sameSite, sessionAccount } from "@/services/access";
 import { bossIncome } from "@/services/boss-income";
+import { settingInput, type BossSettingView } from "@/services/boss-plan";
 import { accountKey, syncCharacter } from "@/services/character-sync";
 import { bossCatalog, findIn } from "@/services/event-bosses";
 import { eventCatalog, eventViews, refreshEventNotices } from "@/services/event-sync";
@@ -80,6 +81,34 @@ export async function PATCH(request: Request) {
     await prisma.bossSetting.upsert({ where: { characterId_boss: { characterId, boss: boss.key } }, create: { characterId, boss: boss.key, ...data }, update: data });
     if (body.partySize !== undefined) await prisma.bossClear.updateMany({ where: { characterId, boss: boss.key, period: periodOf(boss.cycle, Date.now()) }, data: { partySize: data.partySize } });
     return json({ ok: true, setting: data });
+  } catch { return denied("저장소에 연결할 수 없습니다.", 503); }
+}
+
+/**
+ * 여러 캐릭터의 보스 설정을 한 번에 저장한다(구성 복사와 그 실행 취소). { characters: { [캐릭터 id]: { [보스 key]: { difficulty, partySize, added, hidden } } } }
+ * 보낸 보스만 바꾸고 처치 기록은 건드리지 않는다. 하나라도 올바르지 않으면 아무것도 저장하지 않는다.
+ */
+export async function PUT(request: Request) {
+  const cross = sameSite(request); if (cross) return cross;
+  const body = await readJson<{ characters?: unknown }>(request, 512_000);
+  const input = body?.characters && typeof body.characters === "object" && !Array.isArray(body.characters) ? Object.entries(body.characters as Record<string, unknown>) : [];
+  if (!input.length) return denied("바꿀 보스 설정이 없습니다.", 400);
+  try {
+    const account = await sessionAccount(request); if (!account) return denied(LOGIN_REQUIRED, 401);
+    const ids = input.map(([id]) => id);
+    if (await prisma.character.count({ where: { id: { in: ids }, accountId: account.id } }) !== ids.length) return denied("캐릭터를 찾을 수 없습니다.", 404);
+    const catalog = await eventCatalog(); const data: ({ characterId: string; boss: string } & Required<BossSettingView>)[] = [];
+    for (const [characterId, settings] of input) for (const [key, value] of Object.entries(settings && typeof settings === "object" ? settings : {})) {
+      const boss = findIn(catalog, key); const setting = boss && settingInput(boss, value);
+      if (!setting) return denied("보스 설정이 올바르지 않습니다.", 400);
+      data.push({ characterId, boss: key, ...setting });
+    }
+    if (!data.length) return denied("바꿀 보스 설정이 없습니다.", 400);
+    await prisma.$transaction([
+      prisma.bossSetting.deleteMany({ where: { OR: ids.map(characterId => ({ characterId, boss: { in: data.filter(row => row.characterId === characterId).map(row => row.boss) } })) } }),
+      prisma.bossSetting.createMany({ data }),
+    ]);
+    return json({ ok: true, count: data.length });
   } catch { return denied("저장소에 연결할 수 없습니다.", 503); }
 }
 

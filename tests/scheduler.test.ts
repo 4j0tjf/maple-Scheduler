@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BOSSES, bossKeyOfName, findBoss, levelOf, maxPartyOf, shareOf } from "../src/data/bosses";
-import { bossRows, bossSections, bossTotals, hiddenBosses, judgeState, readSchedulerState, restoreBoss, settleState, type BossState } from "../src/services/boss-plan";
+import { bossRows, bossSections, bossTotals, copyPlan, hiddenBosses, judgeState, readSchedulerState, restoreBoss, settingInput, settleState, type BossState } from "../src/services/boss-plan";
 import { isPeriodEnd, monthStart, nextReset, pastDays, periodOf, weekLabel, weekStart } from "../src/services/period";
 import { bossIncome, incomeByMonth } from "../src/services/boss-income";
 import { bucketKey, daysBetween, hourly, summarize, total, valueOf, type ProfitRecord } from "../src/services/profit";
@@ -236,4 +236,35 @@ test("a failed save or undo restores only that boss", () => {
   assert.deepEqual(restoreBoss(current, before, "will"), { id: "c", settings: { will: setting(1), lucid: setting(2) }, clears: { lucid: clear } });
   assert.deepEqual(restoreBoss(current, before, "lucid"), { id: "c", settings: { will: setting(3) }, clears: { will: clear } });
   assert.deepEqual(current.clears, { will: clear, lucid: clear }, "the current state is not mutated");
+});
+
+test("copying a boss setup matches the source list but keeps clears, event bosses and the game registration in mind", () => {
+  const now = kst("2026-10-03T12:00:00"); const week = periodOf("weekly", now);
+  const set = (difficulty: string | null, partySize = 1, added = true, hidden = false) => ({ difficulty, partySize, added, hidden });
+  const clear = (difficulty: string, partySize = 1) => ({ period: week, difficulty, partySize, price: 1, source: "manual" as const });
+  const entry = (boss: string, difficulty: string) => ({ boss, name: findBoss(boss)!.name, difficulty, cycle: "weekly" as const, registered: true, complete: false });
+  const source = bossRows(null, { lucid: set("hard", 2), will: set("hard"), black_mage: set("hard"), lotus: set("hard", 2), meirin: set("normal") }, {}, now);
+  const target = {
+    state: { fetchedAt: now, bosses: [entry("will", "normal"), entry("damien", "hard")], weeklyCount: 0, weeklyLimit: 12, weeklyStale: false },
+    settings: { lotus: set("hard", 2), kaling: set("normal", 3), guardian_kalos: set("easy"), lucid: set(null, 1, false, true) },
+    clears: { kaling: clear("normal", 3), lucid: clear("normal", 1) },
+  };
+  const plan = copyPlan(source, target, now);
+  assert.deepEqual(plan, {
+    lucid: set("hard", 2), will: set("hard", 1, false), black_mage: set("hard"),
+    damien: set(null, 1, false, true), guardian_kalos: set(null, 1, false, false),
+  }, "lotus is already equal; the cleared kaling and the season boss are left alone");
+  const after = bossRows(target.state, { ...target.settings, ...plan }, target.clears, now);
+  assert.deepEqual(after.map(row => row.boss.key).sort(), ["black_mage", "kaling", "lotus", "lucid", "will"]);
+  assert.deepEqual([after.find(row => row.boss.key === "lucid")!.difficulty, after.find(row => row.boss.key === "lucid")!.partySize], ["normal", 1], "this week's clear keeps its own difficulty and party");
+  assert.deepEqual(copyPlan(source, { ...target, settings: { ...target.settings, ...plan } }, now), {}, "copying twice changes nothing");
+});
+
+test("bulk boss settings are validated one by one", () => {
+  const boss = findBoss("lucid")!; const ok = { difficulty: "hard", partySize: 2, added: true, hidden: false };
+  assert.deepEqual(settingInput(boss, ok), ok);
+  assert.deepEqual(settingInput(boss, { ...ok, hidden: true }), { difficulty: null, partySize: 2, added: false, hidden: true });
+  assert.deepEqual(settingInput(boss, { ...ok, difficulty: null, added: false }), { difficulty: null, partySize: 2, added: false, hidden: false });
+  for (const bad of [null, "x", {}, { ...ok, difficulty: "extreme" }, { ...ok, difficulty: undefined }, { ...ok, partySize: 0 }, { ...ok, partySize: 99 }, { ...ok, partySize: 1.5 }, { ...ok, partySize: "2" }, { ...ok, added: 1 }, { ...ok, hidden: undefined }])
+    assert.equal(settingInput(boss, bad), null, JSON.stringify(bad));
 });

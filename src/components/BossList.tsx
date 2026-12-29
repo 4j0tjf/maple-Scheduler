@@ -98,18 +98,40 @@ function AddBoss({ options, isBusy, onAdd }: { options: Boss[]; isBusy: (key: st
   </ul>;
 }
 
+/** 이 캐릭터의 보스 구성을 받을 캐릭터 고르기. */
+function CopyBosses({ targets, saving, onCopy }: { targets: { id: string; name: string }[]; saving: boolean; onCopy: (ids: string[]) => void }) {
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const ids = targets.filter(row => picked.has(row.id)).map(row => row.id); const all = ids.length === targets.length;
+  const chip = (on: boolean) => `min-h-11 rounded-lg border px-3 text-sm font-semibold disabled:opacity-50 ${focus} ${on ? "border-accent bg-accent/10 text-accent" : "border-line-strong bg-surface-1 hover:border-accent"}`;
+  return <div role="group" aria-label="구성을 받을 캐릭터" className="mt-3 rounded-xl bg-surface-2 p-4">
+    <p className="text-sm font-semibold">받을 캐릭터</p>
+    <p className="mt-1 text-pretty text-[13px] text-ink-muted">받는 캐릭터의 보스 목록·난이도·인원을 이 캐릭터와 똑같이 바꿉니다. 처치 기록과 이번 주기에 이미 잡은 보스, 이벤트 보스는 그대로 둡니다.</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      {targets.map(row => <button key={row.id} type="button" aria-pressed={picked.has(row.id)} disabled={saving} className={chip(picked.has(row.id))}
+        onClick={() => setPicked(current => { const next = new Set(current); if (!next.delete(row.id)) next.add(row.id); return next; })}>{row.name}</button>)}
+    </div>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <button type="button" className={`min-h-11 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-110 disabled:opacity-40 max-sm:flex-1 ${focus}`} disabled={!ids.length || saving} onClick={() => onCopy(ids)}>
+        {saving ? "복사하는 중…" : ids.length ? `${ids.length}명에게 복사` : "받을 캐릭터를 고르세요"}</button>
+      {targets.length > 1 && <button type="button" className={`${button} min-h-11`} disabled={saving} onClick={() => setPicked(all ? new Set() : new Set(targets.map(row => row.id)))}>{all ? "모두 해제" : "모두 선택"}</button>}
+    </div>
+  </div>;
+}
+
 /**
  * 캐릭터 한 명의 보스 목록. 남은 보스를 위에 두고, 잡은 보스는 접어 둔다. 월간 보스(검은 마법사)는 초기화 주기가 달라 따로 둔다.
  * 캐릭터가 바뀌면 편집·펼침 상태를 처음으로 돌리도록 key를 캐릭터 id로 준다.
  */
-export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, notice, next, onNext, onRestore, onAdd, ...actions }: BossActions & {
+export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
   rows: BossRow[]; hidden: Boss[]; catalog: Boss[]; now: number; limit: number; sort: BossSort; onSort: (sort: BossSort) => void; isBusy: (key: string) => boolean;
   /** 넥슨 응답이 불완전할 때의 안내. */
   notice?: React.ReactNode;
   /** 아직 남은 보스가 있는 다음 캐릭터 이름. */
   next: string | null; onNext: () => void; onRestore: (boss: Boss) => void; onAdd: (boss: Boss, difficulty: Difficulty) => void;
+  /** 이 구성을 받을 수 있는 다른 캐릭터. onCopy는 저장에 성공하면 true를 준다. */
+  copyTargets: { id: string; name: string }[]; copying: boolean; onCopy: (ids: string[]) => Promise<boolean>;
 }) {
-  const [edit, setEdit] = useState(false); const [openDone, setOpenDone] = useState(false); const [adding, setAdding] = useState(false);
+  const [edit, setEdit] = useState(false); const [openDone, setOpenDone] = useState(false); const [open, setOpen] = useState<"add" | "copy" | null>(null); const adding = open === "add";
   const { left, done, monthly, remaining, remainingAmount, finished } = bossSections(rows, sort);
   const item = (row: BossRow) => <BossItem key={row.boss.key} row={row} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
   const segment = (on: boolean) => `h-9 rounded-lg px-3.5 text-sm font-semibold ${focus} ${on ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`;
@@ -148,7 +170,12 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
       </button>
       {openDone && <ul>{done.map(item)}</ul>}
     </div>}
-    <button type="button" aria-expanded={adding} onClick={() => setAdding(!adding)} className={`${button} mt-4 min-h-11 max-sm:w-full`}>{adding ? "보스 추가 닫기" : "보스 추가"}</button>
+    <div className="mt-4 flex flex-wrap gap-2">
+      <button type="button" aria-expanded={adding} onClick={() => setOpen(adding ? null : "add")} className={`${button} min-h-11 max-sm:flex-1`}>{adding ? "보스 추가 닫기" : "보스 추가"}</button>
+      {copyTargets.length > 0 && rows.length > 0 && <button type="button" aria-expanded={open === "copy"} onClick={() => setOpen(open === "copy" ? null : "copy")} className={`${button} min-h-11 max-sm:flex-1`}>
+        {open === "copy" ? "구성 복사 닫기" : <><span className="sm:hidden">구성 복사</span><span className="max-sm:hidden">이 구성을 다른 캐릭터에 복사</span></>}</button>}
+    </div>
+    {open === "copy" && copyTargets.length > 0 && rows.length > 0 && <CopyBosses targets={copyTargets} saving={copying} onCopy={ids => void onCopy(ids).then(done => { if (done) setOpen(null); })} />}
     {adding && <AddBoss options={addableBosses(catalog, new Set(rows.map(row => row.boss.key)), now)} isBusy={isBusy} onAdd={onAdd} />}
     <HiddenBosses bosses={hidden} isBusy={isBusy} onRestore={onRestore} />
     <p className="mt-3 text-pretty text-xs leading-relaxed text-ink-faint">게임 스케줄러에 등록한 보스와 클리어 여부는 넥슨 Open API에서 5분마다 가져옵니다(게임 반영은 몇 분 늦을 수 있음). 아직 반영되지 않은 처치는 직접 체크하세요.

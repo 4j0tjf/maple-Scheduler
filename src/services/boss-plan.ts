@@ -206,3 +206,36 @@ export function restoreBoss<T extends { settings: Record<string, BossSettingView
   if (before.clears[key]) clears[key] = before.clears[key]; else delete clears[key];
   return { ...current, settings, clears };
 }
+
+/** 이벤트 보스(시즌·자동 감지). 캐릭터마다 참여 여부가 달라 구성 복사에서 빼고, 전체 현황에서 따로 모은다. */
+export const isEventBoss = (boss: Boss) => boss.cycle === "season" || !!boss.auto;
+export const DEFAULT_SETTING: BossSettingView = { difficulty: null, partySize: 1, added: false, hidden: false };
+const sameSetting = (a: BossSettingView, b: BossSettingView) => a.difficulty === b.difficulty && a.partySize === b.partySize && a.added === b.added && !!a.hidden === !!b.hidden;
+
+/**
+ * 보스 구성 복사. source 목록의 보스·난이도·인원과 같아지도록 target에서 바꿀 보스 설정만 돌려준다(보스 key → 새 설정).
+ * 처치 기록은 바꾸지 않는다. source에 없는 보스는 목록에서 빼되, target이 이번 주기에 이미 잡은 보스는 수익이 사라지지 않게 그대로 둔다.
+ * 이벤트 보스는 넣지도 빼지도 않는다.
+ */
+export function copyPlan(source: BossRow[], target: { state: BossState | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView> }, now: number, catalog: Boss[] = BOSSES): Record<string, BossSettingView> {
+  const plan: Record<string, BossSettingView> = {}; const wanted = new Set(source.map(row => row.boss.key));
+  const put = (boss: Boss, make: (current: BossSettingView, registered: boolean) => BossSettingView) => {
+    const current = target.settings[boss.key] ?? DEFAULT_SETTING; const next = make(current, !!apiFor(target.state, boss, now).registered);
+    if (!sameSetting(current, next)) plan[boss.key] = next;
+  };
+  for (const row of source) if (!isEventBoss(row.boss))
+    put(row.boss, (current, registered) => ({ difficulty: row.difficulty, partySize: row.partySize, added: current.added || !registered, hidden: false }));
+  for (const row of bossRows(target.state, target.settings, target.clears, now, catalog)) if (!isEventBoss(row.boss) && !wanted.has(row.boss.key) && !row.cleared)
+    put(row.boss, (current, registered) => ({ difficulty: null, partySize: current.partySize, added: false, hidden: registered }));
+  return plan;
+}
+
+/** 화면이 보낸 보스 설정 하나를 확인한다. 올바르지 않으면 null. 목록에서 삭제한 보스는 난이도·직접 추가 표시를 두지 않는다. */
+export function settingInput(boss: Boss, value: unknown): Required<BossSettingView> | null {
+  if (!value || typeof value !== "object") return null;
+  const { difficulty, partySize, added, hidden } = value as Record<string, unknown>;
+  if (difficulty !== null && (!isDifficulty(difficulty) || !levelOf(boss, difficulty))) return null;
+  if (typeof added !== "boolean" || typeof hidden !== "boolean" || !Number.isInteger(partySize)) return null;
+  const party = partySize as number; if (party < 1 || party > Math.max(...boss.levels.map(level => maxPartyOf(boss, level.difficulty)))) return null;
+  return { difficulty: hidden ? null : difficulty, partySize: Math.min(party, maxPartyOf(boss, difficulty ?? boss.levels[0].difficulty)), added: !hidden && added, hidden };
+}

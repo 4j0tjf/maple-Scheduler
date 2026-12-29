@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { levelOf, maxPartyOf, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } from "@/data/bosses";
 import { incomeByMonth, type IncomeRow, type MonthIncome } from "@/services/boss-income";
-import { bossRows, bossSections, bossTotals, hiddenBosses, restoreBoss, type BossClearView, type BossRow, type BossSettingView, type BossSort, type BossState } from "@/services/boss-plan";
+import { bossRows, bossSections, bossTotals, copyPlan, DEFAULT_SETTING, hiddenBosses, restoreBoss, type BossClearView, type BossRow, type BossSettingView, type BossSort, type BossState } from "@/services/boss-plan";
 import { api, ApiError, errorText, type CharacterView } from "@/services/client";
 import { bossCatalog, type EventBossView } from "@/services/event-bosses";
 import { monthStart, nextReset, weekLabel, weekStart } from "@/services/period";
 import BossList from "./BossList";
+import BossOverview from "./BossOverview";
 import CharacterAvatar from "./CharacterAvatar";
 import NexonKey from "./NexonKey";
 import { button, card, eok, eokShort, field, number, primary, smallButton } from "./ui";
@@ -106,11 +107,19 @@ function IncomeSummary({ months, now }: { months: MonthIncome[]; now: number }) 
 /** 휴대폰의 ⋮ 메뉴(SchedulerApp)에서 부르는 동작. */
 export type BossPanelHandle = { refresh: () => void; register: () => void };
 /** 화면 아래에 잠깐 뜨는 알림. undo를 누르면 방금 한 변경을 되돌린다. */
-type Toast = { id: number; text: string; undo: () => void };
+type Toast = { id: number; text: string; undo: () => void; ms: number };
 const TOAST_MS = 8_000;
+/** 구성 복사는 바뀌는 것이 많아 결과를 살펴볼 시간을 더 준다. */
+const COPY_TOAST_MS = 20_000;
+/** 마지막으로 본 화면(캐릭터별 · 전체 현황)을 이 브라우저에 남긴다. */
+const VIEW = "scheduler-boss-view";
+type ViewMode = "list" | "all";
+/** 캐릭터 id → 보스 key → 설정. */
+type SettingChanges = Record<string, Record<string, BossSettingView>>;
 
 /**
- * 주간 보스 탭. 위에서부터 이번 주 요약, 캐릭터 선택, 고른 캐릭터의 보스 목록(남은 보스 먼저), 캐릭터 정보·메모, 종합 수익이다.
+ * 주간 보스 탭. 화면은 캐릭터별과 전체 현황(BossOverview) 둘이고 마지막에 본 쪽을 기억한다.
+ * 캐릭터별은 위에서부터 이번 주 요약, 캐릭터 선택, 고른 캐릭터의 보스 목록(남은 보스 먼저), 캐릭터 정보·메모, 종합 수익이다.
  * 보스 목록과 클리어 여부는 넥슨 스케줄러 API(게임의 스케줄러 등록 상태)에서 가져오고, 직접 추가·체크도 할 수 있다.
  */
 export default function BossPanel({ ref, characters, nexonVersion, onCharactersChanged, onCharacterUpdated, onReorder, onUnauthorized, onNexonKeyChanged }: {
@@ -129,6 +138,8 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set()); const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<Toast | null>(null); const toastId = useRef(0);
   const [sort, setSort] = useState<BossSort>("base"); const [moving, setMoving] = useState(false);
+  const [mode, setMode] = useState<ViewMode>(() => { try { return localStorage.getItem(VIEW) === "all" ? "all" : "list"; } catch { return "list"; } });
+  const [onlyLeft, setOnlyLeft] = useState(false); const [copying, setCopying] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // 순서만 바꿨을 때는 다시 받지 않도록 정렬해서 비교한다.
   const ids = characters.map(row => row.id).sort().join(",");
@@ -148,12 +159,13 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     return () => { clearTimeout(first); clearInterval(timer); };
   }, [load, ids, nexonVersion]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
-  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), TOAST_MS); return () => clearTimeout(timer); }, [toast]);
+  useEffect(() => { if (!toast) return; const timer = setTimeout(() => setToast(null), toast.ms); return () => clearTimeout(timer); }, [toast]);
   // 저장이 끝난 뒤(실패·실행 취소)에도 가장 새 값을 보도록 따로 들고 있는다.
   const latest = useRef(data); useEffect(() => { latest.current = data; }, [data]);
   useImperativeHandle(ref, () => ({ refresh: () => void load(true), register: () => setRegistering(true) }), [load]);
   const selected = characters.find(row => row.id === preferred)?.id ?? characters[0]?.id ?? null;
   function choose(id: string) { setPreferred(id); try { localStorage.setItem(TAB, id); } catch { /* 이번 화면에서만 */ } }
+  function show(next: ViewMode) { setMode(next); try { localStorage.setItem(VIEW, next); } catch { /* 이번 화면에서만 */ } }
 
   // 보스 목록: src/data/bosses.ts + 이벤트 기간 + 넥슨 스케줄러에서 자동으로 찾은 보스.
   const catalog = useMemo(() => bossCatalog(data?.events ?? []), [data?.events]);
@@ -191,7 +203,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     setBusy(current => new Set(current).add(token)); setNotice(""); setToast(null); patchCharacter(id, optimistic);
     try {
       await request();
-      if (undo) setToast({ id: ++toastId.current, text: undo.text, undo: () => void act(id, boss, undo.request, character => restoreBoss(character, before, boss.key)) });
+      if (undo) setToast({ id: ++toastId.current, ms: TOAST_MS, text: undo.text, undo: () => void act(id, boss, undo.request, character => restoreBoss(character, before, boss.key)) });
     } catch (failure) {
       patchCharacter(id, character => restoreBoss(character, before, boss.key));
       if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`${boss.name} 변경을 저장하지 못했습니다: ${errorText(failure)}`);
@@ -199,7 +211,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   }
   const patchBoss = (id: string, boss: Boss, body: object) => () => api("/api/bosses", null, { method: "PATCH", body: JSON.stringify({ character: id, boss: boss.key, ...body }) });
   const postClear = (id: string, row: BossRow, cleared: boolean) => () => api("/api/bosses", null, { method: "POST", body: JSON.stringify({ character: id, boss: row.boss.key, difficulty: row.difficulty, cleared }) });
-  const setting = (character: BossCharacter, key: string): BossSettingView => character.settings[key] ?? { difficulty: null, partySize: 1, added: false, hidden: false };
+  const setting = (character: BossCharacter, key: string): BossSettingView => character.settings[key] ?? DEFAULT_SETTING;
   const change = (id: string, boss: Boss, body: Partial<BossSettingView>, text?: string) => {
     const before = latest.current?.characters.find(row => row.id === id); if (!before) return;
     const old = setting(before, boss.key);
@@ -217,11 +229,38 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     if (cleared) clears[row.boss.key] = { period: row.period, difficulty: row.difficulty, partySize: row.partySize, price: levelOf(row.boss, row.difficulty)!.price, source: "manual" };
     else delete clears[row.boss.key];
     return { ...character, clears };
-  }, { text: `${row.boss.name} ${cleared ? "처치 완료" : "체크 해제"}`, request: postClear(id, row, !cleared) });
+  }, { text: `${mode === "all" ? `${characters.find(item => item.id === id)?.name} ` : ""}${row.boss.name} ${cleared ? "처치 완료" : "체크 해제"}`, request: postClear(id, row, !cleared) });
   // 삭제: 게임 스케줄러에 등록돼 있어도 목록에서 뺀다(챌린저스 월드가 끝난 뒤에도 넥슨 API에 남는 시즌 보스 등).
   const onRemove = (id: string, row: BossRow) => change(id, row.boss, { hidden: true, added: false, difficulty: null }, `${row.boss.name} 목록에서 삭제`);
   const onRestore = (id: string, boss: Boss) => change(id, boss, { hidden: false });
   const onAdd = (id: string, boss: Boss, difficulty: Difficulty) => change(id, boss, { added: true, difficulty, hidden: false }, `${boss.name} 목록에 추가`);
+  /** 여러 캐릭터의 보스 설정을 한 번에 저장한다(처치 기록은 그대로). 실패하면 바꾼 설정만 되돌린다. text를 주면 실행 취소 알림을 띄운다. */
+  async function saveSettings(changes: SettingChanges, text?: string) {
+    const before: SettingChanges = {};
+    for (const [id, bosses] of Object.entries(changes)) {
+      const character = latest.current?.characters.find(row => row.id === id); if (!character) return false;
+      before[id] = Object.fromEntries(Object.keys(bosses).map(key => [key, { ...DEFAULT_SETTING, ...character.settings[key] }]));
+    }
+    const tokens = Object.entries(changes).flatMap(([id, bosses]) => Object.keys(bosses).map(key => `${id}|${key}`));
+    const apply = (next: SettingChanges) => { for (const [id, bosses] of Object.entries(next)) patchCharacter(id, character => ({ ...character, settings: { ...character.settings, ...bosses } })); };
+    setCopying(true); setBusy(current => new Set([...current, ...tokens])); setNotice(""); setToast(null); apply(changes);
+    try {
+      await api("/api/bosses", null, { method: "PUT", body: JSON.stringify({ characters: changes }) });
+      if (text) setToast({ id: ++toastId.current, ms: COPY_TOAST_MS, text, undo: () => void saveSettings(before) });
+      return true;
+    } catch (failure) {
+      apply(before);
+      if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`보스 구성을 저장하지 못했습니다: ${errorText(failure)}`);
+      return false;
+    } finally { setCopying(false); setBusy(current => { const next = new Set(current); for (const token of tokens) next.delete(token); return next; }); }
+  }
+  /** 이 캐릭터의 보스 구성을 고른 캐릭터들에 복사한다. */
+  async function copyTo(from: CharacterView, ids: string[]) {
+    const source = views.get(from.id)?.rows; if (!source || !data) return false;
+    const plans = data.characters.filter(row => ids.includes(row.id)).map(row => [row.id, copyPlan(source, row, now, catalog)] as const).filter(([, plan]) => Object.keys(plan).length);
+    if (!plans.length) { setNotice("고른 캐릭터의 구성이 이미 같습니다."); return true; }
+    return saveSettings(Object.fromEntries(plans), `${from.name} 구성을 ${ids.length}명에게 복사`);
+  }
   /** 캐릭터 순서 바꾸기. 고른 캐릭터를 to 자리로 옮기고 저장한다. */
   async function move(id: string, to: number) {
     const before = characters.map(row => row.id); const order = before.filter(item => item !== id); order.splice(to, 0, id);
@@ -244,6 +283,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const position = current ? characters.indexOf(current) : -1;
   // 다음에 볼 캐릭터: 지금 캐릭터 뒤에서부터 찾고, 없으면 앞에서 찾는다.
   const next = [...characters.slice(position + 1), ...characters.slice(0, Math.max(0, position))].find(row => { const rows = views.get(row.id)?.rows; return !!rows && bossSections(rows).remaining > 0; });
+  const overview = mode === "all" && characters.length > 1;
   const progress = account.planned ? Math.min(100, account.cleared / account.planned * 100) : 0;
 
   return <div className="min-w-0 space-y-4 sm:space-y-5">
@@ -299,6 +339,16 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
         <div aria-hidden className="mt-4 h-2.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${progress}%` }} /></div>
       </section>
 
+      {characters.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2">
+        <div role="group" aria-label="보기" className="flex gap-1 rounded-xl border border-line bg-surface-1 p-1 max-sm:w-full">
+          {([["list", "캐릭터별"], ["all", "전체 현황"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={(value === "all") === overview} onClick={() => show(value)}
+            className={`min-h-9 rounded-lg px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent max-sm:flex-1 ${(value === "all") === overview ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`}>{label}</button>)}
+        </div>
+        {overview && <button type="button" aria-pressed={onlyLeft} onClick={() => setOnlyLeft(!onlyLeft)}
+          className={`min-h-11 rounded-xl border px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${onlyLeft ? "border-accent bg-accent/10 text-accent" : "border-line-strong bg-surface-1 hover:bg-surface-2"}`}>남은 캐릭터만 보기</button>}
+      </div>}
+      {overview ? <BossOverview entries={characters.map(character => ({ character, rows: views.get(character.id)?.rows ?? null }))} catalog={catalog} onlyLeft={onlyLeft}
+        isBusy={(id, key) => busy.has(`${id}|${key}`)} onClear={onClear} onPick={id => { choose(id); show("list"); }} /> : <>
       {/* 캐릭터 탭. 넓은 화면에서는 줄을 바꿔 모두 보이고, 휴대폰에서는 가로로 넘기며 위에 붙어 있다. */}
       <div role="tablist" aria-label="캐릭터" className="flex gap-2 max-sm:sticky max-sm:top-[51px] max-sm:z-20 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:bg-surface-0 max-sm:px-4 max-sm:py-2 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(134px,1fr))]">
         {characters.map(row => {
@@ -329,6 +379,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
           isBusy={key => busy.has(`${current.id}|${key}`)} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
           onParty={(row, size) => onParty(current.id, row, size)} onClear={(row, cleared) => onClear(current.id, row, cleared)} onDifficulty={(row, difficulty) => onDifficulty(current.id, row, difficulty)}
           onRemove={row => onRemove(current.id, row)} onRestore={boss => onRestore(current.id, boss)} onAdd={(boss, difficulty) => onAdd(current.id, boss, difficulty)}
+          copyTargets={characters.filter(row => row.id !== current.id)} copying={copying} onCopy={ids => copyTo(current, ids)}
           notice={view?.row.state?.weeklyStale ? <p className="mb-3 rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink-muted">
             {view.row.state.registrationFallback
               ? <>넥슨의 현재 응답에 보스 목록이 없어 {new Date(view.row.state.registrationFallback.fetchedAt).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" })}에 확인한 등록 목록을 표시합니다. 과거 클리어는 이번 처치로 복사하지 않습니다.</>
@@ -367,6 +418,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
           <IncomeSummary months={months} now={now} />
         </div>
       </div>}
+      </>}
     </>}
     {/* 알림 칸은 늘 두어야 화면 낭독기가 새 알림을 읽는다. 휴대폰에서는 아래 탭 위에 띄운다. */}
     <div role="status" className="pointer-events-none fixed inset-x-4 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] z-40 flex justify-center lg:bottom-6">
