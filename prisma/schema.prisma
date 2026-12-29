@@ -48,6 +48,8 @@ model Character {
   level        Int?
   image        String?
   memo         String    @default("")
+  /// 메이플ID 구분(0 본계정, 1~ 부계정). 결정석 주간 판매 한도를 메이플ID마다 따로 세는 데만 쓴다.
+  mapleId      Int       @default(0) @map("maple_id")
   /// 탭 순서. 작은 값이 앞이다.
   position     Int       @default(0)
   /// 넥슨 스케줄러 응답(scheduler/character-state)에서 보스 부분만 정리한 마지막 상태.
@@ -63,6 +65,7 @@ model Character {
   account       Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
   bossSettings  BossSetting[]
   bossClears    BossClear[]
+  bossPlans     BossPlan[]
   bossSnapshots BossSnapshot[]
   hunts         HuntRecord[]
 
@@ -93,6 +96,25 @@ model BossSetting {
 }
 
 /// 보스 처치. 주간 보스는 그 주 목요일, 월간 보스는 그 달 1일(한국 날짜)을 period로 쓴다.
+model BossPlan {
+  characterId String  @map("character_id")
+  /// 보스 key(src/data/bosses.ts). 보스마다 일정은 하나다.
+  boss        String
+  /// 매주 반복하는 요일(목요일부터 0~6)과 한국 시각("21:00"). 이번 주만 있는 일정이면 둘 다 null이다.
+  day         Int?
+  time        String?
+  /// 그 주(목요일 날짜)에만 쓰는 요일·시각. 다른 주에는 day·time을 쓴다.
+  week        String?
+  weekDay     Int?    @map("week_day")
+  weekTime    String? @map("week_time")
+  memo        String  @default("")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([characterId, boss])
+  @@map("boss_plans")
+}
+
 model BossClear {
   characterId String   @map("character_id")
   period      String

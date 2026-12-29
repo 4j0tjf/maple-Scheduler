@@ -185,3 +185,57 @@ export function addableBosses(catalog: Boss[], shown: ReadonlySet<string>, now: 
     return boss.cycle === "season" || boss.auto ? boss.event?.endsAt != null : true;
   });
 }
+
+/**
+ * 보스 목록 화면의 나눔. 주간·시즌 보스는 남은 것과 잡은 것으로, 월간 보스는 따로 둔다.
+ * remaining·remainingAmount는 앞으로 잡으면 수익이 되는 보스만 센다(12마리 초과로 수익에서 빠지는 보스는 목록 맨 뒤에 두고 세지 않는다).
+ */
+export type BossSort = "base" | "share";
+export function bossSections(rows: BossRow[], sort: BossSort = "base") {
+  const weekly = rows.filter(row => row.boss.cycle !== "monthly"); const open = weekly.filter(row => !row.cleared);
+  const counted = open.filter(row => !row.overLimit);
+  if (sort === "share") counted.sort((a, b) => b.share - a.share);
+  return { left: [...counted, ...open.filter(row => row.overLimit)], done: weekly.filter(row => row.cleared), monthly: rows.filter(row => row.boss.cycle === "monthly"),
+    remaining: counted.length, remainingAmount: counted.reduce((sum, row) => sum + row.share, 0), finished: weekly.length > 0 && !counted.length };
+}
+
+/** 저장 실패·실행 취소 때 그 보스의 설정과 처치만 before로 되돌린다. 그사이 바뀐 다른 보스는 그대로 둔다. */
+export function restoreBoss<T extends { settings: Record<string, BossSettingView>; clears: Record<string, BossClearView> }>(current: T, before: T, key: string): T {
+  const settings = { ...current.settings }; const clears = { ...current.clears };
+  if (before.settings[key]) settings[key] = before.settings[key]; else delete settings[key];
+  if (before.clears[key]) clears[key] = before.clears[key]; else delete clears[key];
+  return { ...current, settings, clears };
+}
+
+/** 이벤트 보스(시즌·자동 감지). 캐릭터마다 참여 여부가 달라 구성 복사에서 빼고, 전체 현황에서 따로 모은다. */
+export const isEventBoss = (boss: Boss) => boss.cycle === "season" || !!boss.auto;
+export const DEFAULT_SETTING: BossSettingView = { difficulty: null, partySize: 1, added: false, hidden: false };
+const sameSetting = (a: BossSettingView, b: BossSettingView) => a.difficulty === b.difficulty && a.partySize === b.partySize && a.added === b.added && !!a.hidden === !!b.hidden;
+
+/**
+ * 보스 구성 복사. source 목록의 보스·난이도·인원과 같아지도록 target에서 바꿀 보스 설정만 돌려준다(보스 key → 새 설정).
+ * 처치 기록은 바꾸지 않는다. source에 없는 보스는 목록에서 빼되, target이 이번 주기에 이미 잡은 보스는 수익이 사라지지 않게 그대로 둔다.
+ * 이벤트 보스는 넣지도 빼지도 않는다.
+ */
+export function copyPlan(source: BossRow[], target: { state: BossState | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView> }, now: number, catalog: Boss[] = BOSSES): Record<string, BossSettingView> {
+  const plan: Record<string, BossSettingView> = {}; const wanted = new Set(source.map(row => row.boss.key));
+  const put = (boss: Boss, make: (current: BossSettingView, registered: boolean) => BossSettingView) => {
+    const current = target.settings[boss.key] ?? DEFAULT_SETTING; const next = make(current, !!apiFor(target.state, boss, now).registered);
+    if (!sameSetting(current, next)) plan[boss.key] = next;
+  };
+  for (const row of source) if (!isEventBoss(row.boss))
+    put(row.boss, (current, registered) => ({ difficulty: row.difficulty, partySize: row.partySize, added: current.added || !registered, hidden: false }));
+  for (const row of bossRows(target.state, target.settings, target.clears, now, catalog)) if (!isEventBoss(row.boss) && !wanted.has(row.boss.key) && !row.cleared)
+    put(row.boss, (current, registered) => ({ difficulty: null, partySize: current.partySize, added: false, hidden: registered }));
+  return plan;
+}
+
+/** 화면이 보낸 보스 설정 하나를 확인한다. 올바르지 않으면 null. 목록에서 삭제한 보스는 난이도·직접 추가 표시를 두지 않는다. */
+export function settingInput(boss: Boss, value: unknown): Required<BossSettingView> | null {
+  if (!value || typeof value !== "object") return null;
+  const { difficulty, partySize, added, hidden } = value as Record<string, unknown>;
+  if (difficulty !== null && (!isDifficulty(difficulty) || !levelOf(boss, difficulty))) return null;
+  if (typeof added !== "boolean" || typeof hidden !== "boolean" || !Number.isInteger(partySize)) return null;
+  const party = partySize as number; if (party < 1 || party > Math.max(...boss.levels.map(level => maxPartyOf(boss, level.difficulty)))) return null;
+  return { difficulty: hidden ? null : difficulty, partySize: Math.min(party, maxPartyOf(boss, difficulty ?? boss.levels[0].difficulty)), added: !hidden && added, hidden };
+}

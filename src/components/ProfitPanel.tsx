@@ -118,7 +118,7 @@ export default function ProfitPanel({ active, onUnauthorized }: { active: boolea
   const rangeTotal = total(inRange); const unpriced = rangeTotal.unpriced;
 
   return <div className="min-w-0 space-y-6">
-    <header className="flex flex-wrap items-end justify-between gap-4">
+    <header className="flex flex-wrap items-end justify-between gap-4 max-lg:pr-12">
       <div>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">사냥 <span className="text-accent">수익</span></h1>
         <p className="mt-1 text-sm text-ink-muted">사냥 기록에서 자동으로 계산합니다 · 수익 = 획득 메소 + 조각 환산(그날 경매장 평균가)</p>

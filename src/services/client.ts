@@ -6,7 +6,7 @@ import { EMPTY_SETUP, readSetup, type RateSetup } from "./rates";
 export type Account = { id: string; username: string };
 /** 계정에 등록한 캐릭터. 이미지·레벨·직업·월드는 넥슨 API에서 받아 둔 값이라 없을 수 있다. */
 export type CharacterView = { id: string; name: string; level: number | null; className: string | null; world: string | null; image: string | null;
-  memo: string; position: number; syncedAt: string | null };
+  memo: string; /** 메이플ID 구분(0 본계정). */ mapleId: number; position: number; syncedAt: string | null };
 /** 사냥 기록에서 고른 캐릭터. 기록 API는 이 캐릭터 id를 X-Character 헤더로 보낸다. */
 export type HuntCharacter = { id: string; name: string };
 /** 서버가 돌려준 기록. auctionPrice는 그날 경매장 평균가, evidence는 증거 이미지 수. */

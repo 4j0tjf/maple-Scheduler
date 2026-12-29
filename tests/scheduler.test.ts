@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BOSSES, bossKeyOfName, findBoss, levelOf, maxPartyOf, shareOf } from "../src/data/bosses";
-import { bossRows, bossTotals, hiddenBosses, judgeState, readSchedulerState, settleState, type BossState } from "../src/services/boss-plan";
+import { bossRows, bossSections, bossTotals, copyPlan, hiddenBosses, judgeState, readSchedulerState, restoreBoss, settingInput, settleState, type BossState } from "../src/services/boss-plan";
 import { isPeriodEnd, monthStart, nextReset, pastDays, periodOf, weekLabel, weekStart } from "../src/services/period";
-import { bossIncome, incomeByMonth } from "../src/services/boss-income";
+import { accountIncome, bossIncome, incomeByMonth } from "../src/services/boss-income";
+import { CAP_SINCE, capGroup, capWeek, isMapleId, mapleIdLabel, overCap } from "../src/services/crystal-cap";
+import { LATE_MS, planFromForm, planIn, planInput, planLabel, planToday, unscheduled, weekSchedule, type BossPlanView } from "../src/services/boss-schedule";
 import { bucketKey, daysBetween, hourly, summarize, total, valueOf, type ProfitRecord } from "../src/services/profit";
 
 const kst = (text: string) => Date.parse(`${text}+09:00`);
@@ -205,4 +207,133 @@ test("hunting profit adds meso and fragment value and groups by day, Thursday we
   const all = total(rows); assert.equal(all.profit, 360_000_000); assert.equal(all.ms, 3 * 3600_000);
   assert.equal(hourly(all), 120_000_000); assert.equal(hourly(total([record({ endedAt: kst("2026-10-03T10:05:00") })])), null, "too short to rate");
   assert.deepEqual(daysBetween("2026-09-29", "2026-10-02"), ["2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"]);
+});
+
+test("boss list sections keep what is left first, park over-limit bosses last and leave the 13/12 count alone", () => {
+  const now = kst("2026-10-03T12:00:00"); const weekly = BOSSES.filter(boss => boss.cycle === "weekly");
+  const setting = (key: string) => [key, { difficulty: findBoss(key)!.levels[0].difficulty, partySize: 1, added: true }] as const;
+  const clear = (key: string) => [key, { period: periodOf(findBoss(key)!.cycle, now), difficulty: findBoss(key)!.levels[0].difficulty, partySize: 1, price: findBoss(key)!.levels[0].price, source: "manual" as const }] as const;
+  const thirteen = weekly.slice(-13).map(boss => boss.key);
+  const settings = Object.fromEntries([...thirteen, "black_mage", "meirin"].map(setting));
+
+  const open = bossSections(bossRows(null, settings, Object.fromEntries([clear(thirteen[12])]), now));
+  assert.equal(open.left.length, 13, "11 weekly + season boss + one over the limit"); assert.equal(open.remaining, 12);
+  assert.equal(open.left.at(-1)!.overLimit, true); assert.equal(open.left.filter(row => row.overLimit).length, 1);
+  assert.equal(open.remainingAmount, open.left.slice(0, 12).reduce((sum, row) => sum + row.share, 0));
+  assert.deepEqual(open.monthly.map(row => row.boss.key), ["black_mage"]); assert.equal(open.finished, false);
+  const shares = bossSections(bossRows(null, settings, {}, now), "share").left.slice(0, 13).map(row => row.share);
+  assert.deepEqual(shares, [...shares].sort((a, b) => b - a));
+
+  const all = bossRows(null, settings, Object.fromEntries([...thirteen, "meirin"].map(clear)), now); const done = bossSections(all);
+  assert.equal(done.finished, true, "a remaining monthly boss does not block the week"); assert.equal(done.done.length, 14);
+  assert.deepEqual([bossTotals(all).weekly.clearedCount, bossTotals(all).weekly.count], [13, 12]);
+  assert.equal(bossSections([]).finished, false);
+});
+
+test("a failed save or undo restores only that boss", () => {
+  const setting = (partySize: number) => ({ difficulty: "hard", partySize, added: false });
+  const clear = { period: "2026-10-01", difficulty: "hard", partySize: 1, price: 1, source: "manual" as const };
+  const before = { id: "c", settings: { will: setting(1) } as Record<string, ReturnType<typeof setting>>, clears: {} };
+  const current = { id: "c", settings: { will: setting(3), lucid: setting(2) }, clears: { will: clear, lucid: clear } };
+  assert.deepEqual(restoreBoss(current, before, "will"), { id: "c", settings: { will: setting(1), lucid: setting(2) }, clears: { lucid: clear } });
+  assert.deepEqual(restoreBoss(current, before, "lucid"), { id: "c", settings: { will: setting(3) }, clears: { will: clear } });
+  assert.deepEqual(current.clears, { will: clear, lucid: clear }, "the current state is not mutated");
+});
+
+test("copying a boss setup matches the source list but keeps clears, event bosses and the game registration in mind", () => {
+  const now = kst("2026-10-03T12:00:00"); const week = periodOf("weekly", now);
+  const set = (difficulty: string | null, partySize = 1, added = true, hidden = false) => ({ difficulty, partySize, added, hidden });
+  const clear = (difficulty: string, partySize = 1) => ({ period: week, difficulty, partySize, price: 1, source: "manual" as const });
+  const entry = (boss: string, difficulty: string) => ({ boss, name: findBoss(boss)!.name, difficulty, cycle: "weekly" as const, registered: true, complete: false });
+  const source = bossRows(null, { lucid: set("hard", 2), will: set("hard"), black_mage: set("hard"), lotus: set("hard", 2), meirin: set("normal") }, {}, now);
+  const target = {
+    state: { fetchedAt: now, bosses: [entry("will", "normal"), entry("damien", "hard")], weeklyCount: 0, weeklyLimit: 12, weeklyStale: false },
+    settings: { lotus: set("hard", 2), kaling: set("normal", 3), guardian_kalos: set("easy"), lucid: set(null, 1, false, true) },
+    clears: { kaling: clear("normal", 3), lucid: clear("normal", 1) },
+  };
+  const plan = copyPlan(source, target, now);
+  assert.deepEqual(plan, {
+    lucid: set("hard", 2), will: set("hard", 1, false), black_mage: set("hard"),
+    damien: set(null, 1, false, true), guardian_kalos: set(null, 1, false, false),
+  }, "lotus is already equal; the cleared kaling and the season boss are left alone");
+  const after = bossRows(target.state, { ...target.settings, ...plan }, target.clears, now);
+  assert.deepEqual(after.map(row => row.boss.key).sort(), ["black_mage", "kaling", "lotus", "lucid", "will"]);
+  assert.deepEqual([after.find(row => row.boss.key === "lucid")!.difficulty, after.find(row => row.boss.key === "lucid")!.partySize], ["normal", 1], "this week's clear keeps its own difficulty and party");
+  assert.deepEqual(copyPlan(source, { ...target, settings: { ...target.settings, ...plan } }, now), {}, "copying twice changes nothing");
+});
+
+test("bulk boss settings are validated one by one", () => {
+  const boss = findBoss("lucid")!; const ok = { difficulty: "hard", partySize: 2, added: true, hidden: false };
+  assert.deepEqual(settingInput(boss, ok), ok);
+  assert.deepEqual(settingInput(boss, { ...ok, hidden: true }), { difficulty: null, partySize: 2, added: false, hidden: true });
+  assert.deepEqual(settingInput(boss, { ...ok, difficulty: null, added: false }), { difficulty: null, partySize: 2, added: false, hidden: false });
+  for (const bad of [null, "x", {}, { ...ok, difficulty: "extreme" }, { ...ok, difficulty: undefined }, { ...ok, partySize: 0 }, { ...ok, partySize: 99 }, { ...ok, partySize: 1.5 }, { ...ok, partySize: "2" }, { ...ok, added: 1 }, { ...ok, hidden: undefined }])
+    assert.equal(settingInput(boss, bad), null, JSON.stringify(bad));
+});
+
+test("the weekly crystal sale limit is shared per maple ID, with challengers worlds counted apart", () => {
+  assert.equal(capGroup({ mapleId: 0, world: "스카니아" }).key, capGroup({ mapleId: 0, world: null }).key, "worlds no longer matter");
+  assert.notEqual(capGroup({ mapleId: 0, world: "스카니아" }).key, capGroup({ mapleId: 1, world: "스카니아" }).key);
+  assert.equal(capGroup({ mapleId: 0, world: "챌린저스2" }).label, "본계정 · 챌린저스 월드");
+  assert.deepEqual([0, 1, 2].map(mapleIdLabel), ["본계정", "부계정", "부계정 2"]);
+  assert.deepEqual([0, 5, 6, -1, 1.5, "1", null].map(isMapleId), [true, true, false, false, false, false, false]);
+  const item = (share: number, cleared = false) => ({ share, cleared });
+  assert.deepEqual(overCap([item(1, true), item(9), item(5), item(3)], 2), [item(5), item(3)], "cleared crystals are sold first, then the expensive ones");
+});
+
+test("crystals over the sale limit leave the account totals but not the list counts", () => {
+  const now = kst("2026-12-29T12:00:00"); const twelve = BOSSES.filter(boss => boss.cycle === "weekly").slice(-12);
+  const settings = Object.fromEntries([...twelve, findBoss("black_mage")!, findBoss("meirin")!].map(boss => [boss.key, { difficulty: boss.levels[0].difficulty, partySize: 1, added: true }]));
+  const entries = (count: number, mapleId: (index: number) => number = () => 0) => Array.from({ length: count }, (_, index) => ({ id: `c${index}`, owner: { mapleId: mapleId(index), world: null }, rows: bossRows(null, settings, {}, now) }));
+  const seven = capWeek(entries(7)); assert.deepEqual([seven.groups[0].count, seven.groups[0].over, seven.plannedCut], [84, 0, 0], "season and monthly bosses are not counted");
+  const eight = capWeek(entries(8)); const cheapest = entries(8).flatMap(entry => entry.rows.filter(row => row.boss.cycle === "weekly").map(row => row.share)).sort((a, b) => a - b).slice(0, 6);
+  assert.deepEqual([eight.groups[0].count, eight.groups[0].over, eight.excluded.size], [96, 6, 6]);
+  assert.equal(eight.plannedCut, cheapest.reduce((sum, value) => sum + value, 0)); assert.equal(eight.clearedCut, 0);
+  assert.deepEqual(bossTotals(entries(8)[0].rows).weekly.count, 12, "each character still shows 12");
+  const split = capWeek(entries(8, index => index % 2)); assert.deepEqual(split.groups.map(group => [group.label, group.count, group.over]), [["본계정", 48, 0], ["부계정", 48, 0]]);
+});
+
+test("past weeks apply the sale limit from the week it became per maple ID", () => {
+  const weekly = BOSSES.filter(boss => boss.cycle === "weekly").slice(-12); const ids = Array.from({ length: 8 }, (_, index) => `c${index}`);
+  const clears = (period: string) => ids.flatMap(characterId => weekly.map(boss => ({ characterId, period, boss: boss.key, price: BigInt(boss.levels[0].price), partySize: 1 })));
+  const sum = (rows: { amount: number; count: number }[]) => [rows.reduce((total, row) => total + row.amount, 0), rows.reduce((total, row) => total + row.count, 0)];
+  const all = clears(CAP_SINCE).map(row => Number(row.price)).sort((a, b) => b - a); const full = all.reduce((total, value) => total + value, 0);
+  const one = ids.map(id => ({ id, mapleId: 0, world: null })); const two = ids.map((id, index) => ({ id, mapleId: index % 2, world: null }));
+  assert.deepEqual(sum(accountIncome(clears(CAP_SINCE), one)), [all.slice(0, 90).reduce((total, value) => total + value, 0), 90]);
+  assert.deepEqual(sum(accountIncome(clears(CAP_SINCE), two)), [full, 96]);
+  assert.deepEqual(sum(accountIncome(clears("2026-11-12"), one)), [full, 96], "earlier weeks are left as they were");
+  assert.deepEqual(sum(accountIncome([...clears(CAP_SINCE), ...clears("2026-11-26")], one))[1], 180, "each week has its own limit");
+});
+
+const plan = (value: Partial<BossPlanView>): BossPlanView => ({ day: null, time: null, week: null, weekDay: null, weekTime: null, memo: "", ...value });
+
+test("a party plan repeats weekly, and moving it for one week returns to the usual time", () => {
+  const usual = planFromForm(undefined, { day: 3, time: "22:00", weekly: true, memo: " 고정팟 " }, "2026-12-24"); assert.deepEqual(usual, plan({ day: 3, time: "22:00", memo: "고정팟" }));
+  const moved = planFromForm(usual, { day: 5, time: "22:30", weekly: false, memo: "고정팟" }, "2026-12-24");
+  assert.deepEqual(planIn(moved, "2026-12-24"), { day: 5, time: "22:30", repeats: true, moved: true }); assert.deepEqual(planIn(moved, "2026-12-31"), { day: 3, time: "22:00", repeats: true, moved: false });
+  assert.deepEqual(planFromForm(moved, { day: 5, time: "22:30", weekly: true, memo: "" }, "2026-12-24"), plan({ day: 5, time: "22:30" }), "weekly replaces both");
+  const once = planFromForm(undefined, { day: 0, time: "00:00", weekly: false, memo: "" }, "2026-12-24");
+  assert.deepEqual(planIn(once, "2026-12-24"), { day: 0, time: "00:00", repeats: false, moved: false }); assert.equal(planIn(once, "2026-12-31"), null); assert.equal(planIn(undefined, "2026-12-24"), null);
+});
+
+test("party plans are validated before saving", () => {
+  const limbo = findBoss("limbo")!; const mage = findBoss("black_mage")!; const usual = plan({ day: 6, time: "23:59" }); const once = plan({ week: "2026-12-24", weekDay: 0, weekTime: "00:00" });
+  assert.deepEqual(planInput(limbo, { ...usual, extra: 1 }), usual); assert.deepEqual(planInput(limbo, once), once); assert.deepEqual(planInput(mage, once), once);
+  assert.equal(planInput(mage, usual), null, "a monthly boss cannot repeat weekly");
+  for (const bad of [null, [], {}, plan({}), { ...usual, day: 7 }, { ...usual, day: "1" }, { ...usual, time: "24:00" }, { ...usual, time: null }, { ...usual, time: "9:00" }, { ...once, week: "2026-12-25" }, { ...once, week: "2026-13-40" }, { ...once, weekTime: null }, { ...usual, week: "2026-12-24" }, { ...usual, memo: "가".repeat(101) }, { ...usual, memo: null }])
+    assert.equal(planInput(limbo, bad), null, JSON.stringify(bad));
+});
+
+test("this week's schedule is in time order, flags missed runs and lists party bosses without a time", () => {
+  const now = kst("2026-12-29T11:00:00"); const party = (key: string, partySize: number) => [key, { difficulty: findBoss(key)!.levels[0].difficulty, partySize, added: true }] as const;
+  const settings = Object.fromEntries([party("limbo", 3), party("kaling", 3), party("lotus", 1), party("will", 2)]);
+  const clears = { will: { period: "2026-12-24", difficulty: findBoss("will")!.levels[0].difficulty, partySize: 2, price: 1, source: "manual" as const } };
+  const entry = (plans: Record<string, BossPlanView>) => [{ id: "a", rows: bossRows(null, settings, clears, now), plans }];
+  const items = weekSchedule(entry({ kaling: plan({ day: 5, time: "22:30" }), will: plan({ day: 0, time: "21:00" }), lotus: plan({ day: 2, time: "21:00" }), damien: plan({ day: 1, time: "21:00" }) }), now);
+  assert.deepEqual(items.map(item => [item.row.boss.key, item.late]), [["will", false], ["lotus", true], ["kaling", false]], "bosses outside the list are left out");
+  assert.equal(items[2].at, kst("2026-12-29T22:30:00")); assert.deepEqual(items.map(item => planLabel(item, now)), ["목 21:00", "토 21:00", "오늘 22:30"]);
+  const at = kst("2026-12-29T22:30:00"); const late = (time: number) => weekSchedule(entry({ kaling: plan({ day: 5, time: "22:30" }) }), time)[0].late;
+  assert.deepEqual([late(at), late(at + LATE_MS - 1), late(at + LATE_MS)], [false, false, true]);
+  assert.deepEqual(unscheduled(entry({ kaling: plan({ day: 5, time: "22:30" }) }), now).map(item => item.row.boss.key), ["limbo"], "solo and cleared bosses need no time");
+  assert.deepEqual([planToday(kst("2026-12-24T00:00:00")), planToday(kst("2026-12-30T23:59:59")), planToday(kst("2026-12-31T00:00:00"))], [0, 6, 0]);
 });

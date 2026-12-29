@@ -552,7 +552,7 @@ export default function HuntingDashboard({ characters, onUnauthorized, onRunning
 
   return <div className="min-w-0 space-y-6">
     {/* 제목은 왼쪽, 기록할 캐릭터 선택은 오른쪽. 좁은 화면에서는 제목 아래로 내려간다. */}
-    <header className="flex flex-wrap items-center justify-between gap-4">
+    <header className="flex flex-wrap items-center justify-between gap-4 max-lg:pr-12">
       <div className="min-w-0">
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">사냥 <span className="text-accent">기록</span></h1>
         <p className="mt-1 text-sm text-ink-muted">재물 획득의 비약 한 차수의 사냥 시간, 메소, 솔 에르다 조각을 화면 인식으로 기록합니다.</p>

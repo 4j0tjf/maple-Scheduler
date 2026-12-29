@@ -1,4 +1,5 @@
 import { findBoss, shareOf, WEEKLY_BOSS_LIMIT } from "@/data/bosses";
+import { CAP_SINCE, capGroup, overCap } from "./crystal-cap";
 import { monthStart, weekStart } from "./period";
 
 /**
@@ -8,12 +9,15 @@ import { monthStart, weekStart } from "./period";
 export type ClearRecord = { characterId: string; period: string; boss: string; price: number; partySize: number };
 /**
  * 캐릭터 한 명의 한 주기 수익. weekly는 그 주(목요일 period)의 주간 보스(12마리 제한 안)와 시즌 보스,
- * monthly는 그 달(1일 period)의 월간 보스다. dropped는 12마리를 넘겨 뺀 주간 보스 수.
+ * monthly는 그 달(1일 period)의 월간 보스다. dropped는 12마리나 메이플ID 판매 한도를 넘겨 뺀 주간 보스 수.
  */
 export type IncomeRow = { characterId: string; period: string; cycle: "weekly" | "monthly"; amount: number; count: number; dropped: number };
 
-/** 캐릭터·주기별 수익. 주간 보스는 한 주에 12마리까지만 결정석을 팔 수 있으므로 몫이 큰 12마리만 센다. */
-export function bossIncome(clears: ClearRecord[], limit = WEEKLY_BOSS_LIMIT): IncomeRow[] {
+/**
+ * 캐릭터·주기별 수익. 주간 보스는 캐릭터마다 몫이 큰 12마리만 센다.
+ * capOf(캐릭터 → 판매 한도를 같이 쓰는 묶음, crystal-cap.ts)를 주면 그 묶음에서 한 주 90개를 넘은 싼 결정석도 뺀다.
+ */
+export function bossIncome(clears: ClearRecord[], limit = WEEKLY_BOSS_LIMIT, capOf?: (characterId: string) => string): IncomeRow[] {
   const groups = new Map<string, { row: IncomeRow; weekly: number[] }>();
   for (const clear of clears) {
     const boss = findBoss(clear.boss); if (!boss) continue;
@@ -25,10 +29,27 @@ export function bossIncome(clears: ClearRecord[], limit = WEEKLY_BOSS_LIMIT): In
     if (boss.cycle === "weekly") group.weekly.push(share);
     else { group.row.amount += share; group.row.count += 1; }
   }
+  const kept = new Map([...groups.values()].map(({ row, weekly }) => [row, weekly.sort((a, b) => b - a).slice(0, limit)]));
+  if (capOf) {
+    const shared = new Map<string, { row: IncomeRow; share: number; cleared: boolean }[]>();
+    for (const [row, shares] of kept) {
+      if (!shares.length || row.period < CAP_SINCE) continue;
+      const key = `${row.period}|${capOf(row.characterId)}`;
+      shared.set(key, [...shared.get(key) ?? [], ...shares.map(share => ({ row, share, cleared: true }))]);
+    }
+    // shares는 큰 순서라 뺄 때는 뒤에서부터 뺀다.
+    for (const items of shared.values()) for (const { row } of overCap(items)) kept.get(row)!.pop();
+  }
   return [...groups.values()].map(({ row, weekly }) => {
-    const kept = weekly.sort((a, b) => b - a).slice(0, limit);
-    return { ...row, amount: row.amount + kept.reduce((sum, share) => sum + share, 0), count: row.count + kept.length, dropped: weekly.length - kept.length };
+    const sold = kept.get(row)!;
+    return { ...row, amount: row.amount + sold.reduce((sum, share) => sum + share, 0), count: row.count + sold.length, dropped: weekly.length - sold.length };
   });
+}
+
+/** 저장된 처치 기록과 캐릭터로 계정 전체 수익을 만든다. */
+export function accountIncome(clears: { characterId: string; period: string; boss: string; price: bigint | number; partySize: number }[], characters: { id: string; mapleId: number; world: string | null }[]) {
+  const caps = new Map(characters.map(row => [row.id, capGroup(row).key]));
+  return bossIncome(clears.map(row => ({ characterId: row.characterId, period: row.period, boss: row.boss, price: Number(row.price), partySize: row.partySize })), undefined, id => caps.get(id) ?? "");
 }
 
 export type WeekIncome = { start: string; end: string; amount: number; current: boolean };

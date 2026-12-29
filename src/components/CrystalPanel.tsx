@@ -6,7 +6,7 @@ import { api } from "@/services/client";
 import { bossCatalog, priceBosses, type EventBossView } from "@/services/event-bosses";
 import BossIcon from "./BossIcon";
 import { useLootPreview } from "./LootPreview";
-import { DifficultyChip, EventDate } from "./BossPanel";
+import { DifficultyChip, EventDate } from "./BossChips";
 import { card, eok, number } from "./ui";
 
 const change = (price: number, previous: number | undefined) => {
@@ -15,9 +15,9 @@ const change = (price: number, previous: number | undefined) => {
   return <span className={rate < 0 ? "text-info" : "text-danger"} title={`이전 ${number(previous)} 메소`}>{rate < 0 ? "▼" : "▲"} {Math.abs(rate * 100).toFixed(1)}%</span>;
 };
 const SECTIONS: { cycle: Cycle; title: string; note: string }[] = [
-  { cycle: "weekly", title: "주간 보스", note: "매주 목요일 0시 초기화 · 캐릭터당 12마리까지 판매" },
+  { cycle: "weekly", title: "주간 보스", note: "매주 목요일 0시 초기화 · 예상 수익에는 캐릭터당 12마리까지" },
   { cycle: "monthly", title: "월간 보스", note: "매월 1일 0시 초기화" },
-  { cycle: "season", title: "시즌·이벤트 보스", note: "주간 12마리 제한과 별도 · 가격 미정인 보스는 수익에서 제외됩니다" },
+  { cycle: "season", title: "시즌·이벤트 보스", note: "주간 12마리와 따로 셈 · 가격 미정인 보스는 수익에서 제외됩니다" },
 ];
 
 /**
@@ -39,7 +39,7 @@ export default function CrystalPanel() {
   const catalog = useMemo(() => priceBosses(bossCatalog(events?.events ?? []), now), [events, now]);
   return <div className="min-w-0 space-y-6">
     {loot.popup}
-    <header className="flex flex-wrap items-end justify-between gap-4">
+    <header className="flex flex-wrap items-end justify-between gap-4 max-lg:pr-12">
       <div>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">결정석 <span className="text-accent">가격</span></h1>
         <p className="mt-1 text-sm text-ink-muted">강렬한 힘의 결정 판매가 · {PRICE_BASIS}</p>
