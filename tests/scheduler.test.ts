@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BOSSES, bossKeyOfName, findBoss, levelOf, maxPartyOf, shareOf } from "../src/data/bosses";
-import { bossRows, bossTotals, hiddenBosses, judgeState, readSchedulerState, settleState, type BossState } from "../src/services/boss-plan";
+import { bossRows, bossSections, bossTotals, hiddenBosses, judgeState, readSchedulerState, restoreBoss, settleState, type BossState } from "../src/services/boss-plan";
 import { isPeriodEnd, monthStart, nextReset, pastDays, periodOf, weekLabel, weekStart } from "../src/services/period";
 import { bossIncome, incomeByMonth } from "../src/services/boss-income";
 import { bucketKey, daysBetween, hourly, summarize, total, valueOf, type ProfitRecord } from "../src/services/profit";
@@ -205,4 +205,35 @@ test("hunting profit adds meso and fragment value and groups by day, Thursday we
   const all = total(rows); assert.equal(all.profit, 360_000_000); assert.equal(all.ms, 3 * 3600_000);
   assert.equal(hourly(all), 120_000_000); assert.equal(hourly(total([record({ endedAt: kst("2026-10-03T10:05:00") })])), null, "too short to rate");
   assert.deepEqual(daysBetween("2026-09-29", "2026-10-02"), ["2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"]);
+});
+
+test("boss list sections keep what is left first, park over-limit bosses last and leave the 13/12 count alone", () => {
+  const now = kst("2026-10-03T12:00:00"); const weekly = BOSSES.filter(boss => boss.cycle === "weekly");
+  const setting = (key: string) => [key, { difficulty: findBoss(key)!.levels[0].difficulty, partySize: 1, added: true }] as const;
+  const clear = (key: string) => [key, { period: periodOf(findBoss(key)!.cycle, now), difficulty: findBoss(key)!.levels[0].difficulty, partySize: 1, price: findBoss(key)!.levels[0].price, source: "manual" as const }] as const;
+  const thirteen = weekly.slice(-13).map(boss => boss.key);
+  const settings = Object.fromEntries([...thirteen, "black_mage", "meirin"].map(setting));
+
+  const open = bossSections(bossRows(null, settings, Object.fromEntries([clear(thirteen[12])]), now));
+  assert.equal(open.left.length, 13, "11 weekly + season boss + one over the limit"); assert.equal(open.remaining, 12);
+  assert.equal(open.left.at(-1)!.overLimit, true); assert.equal(open.left.filter(row => row.overLimit).length, 1);
+  assert.equal(open.remainingAmount, open.left.slice(0, 12).reduce((sum, row) => sum + row.share, 0));
+  assert.deepEqual(open.monthly.map(row => row.boss.key), ["black_mage"]); assert.equal(open.finished, false);
+  const shares = bossSections(bossRows(null, settings, {}, now), "share").left.slice(0, 13).map(row => row.share);
+  assert.deepEqual(shares, [...shares].sort((a, b) => b - a));
+
+  const all = bossRows(null, settings, Object.fromEntries([...thirteen, "meirin"].map(clear)), now); const done = bossSections(all);
+  assert.equal(done.finished, true, "a remaining monthly boss does not block the week"); assert.equal(done.done.length, 14);
+  assert.deepEqual([bossTotals(all).weekly.clearedCount, bossTotals(all).weekly.count], [13, 12]);
+  assert.equal(bossSections([]).finished, false);
+});
+
+test("a failed save or undo restores only that boss", () => {
+  const setting = (partySize: number) => ({ difficulty: "hard", partySize, added: false });
+  const clear = { period: "2026-10-01", difficulty: "hard", partySize: 1, price: 1, source: "manual" as const };
+  const before = { id: "c", settings: { will: setting(1) } as Record<string, ReturnType<typeof setting>>, clears: {} };
+  const current = { id: "c", settings: { will: setting(3), lucid: setting(2) }, clears: { will: clear, lucid: clear } };
+  assert.deepEqual(restoreBoss(current, before, "will"), { id: "c", settings: { will: setting(1), lucid: setting(2) }, clears: { lucid: clear } });
+  assert.deepEqual(restoreBoss(current, before, "lucid"), { id: "c", settings: { will: setting(3) }, clears: { will: clear } });
+  assert.deepEqual(current.clears, { will: clear, lucid: clear }, "the current state is not mutated");
 });

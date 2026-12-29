@@ -185,3 +185,24 @@ export function addableBosses(catalog: Boss[], shown: ReadonlySet<string>, now: 
     return boss.cycle === "season" || boss.auto ? boss.event?.endsAt != null : true;
   });
 }
+
+/**
+ * 보스 목록 화면의 나눔. 주간·시즌 보스는 남은 것과 잡은 것으로, 월간 보스는 따로 둔다.
+ * remaining·remainingAmount는 앞으로 잡으면 수익이 되는 보스만 센다(12마리 초과로 수익에서 빠지는 보스는 목록 맨 뒤에 두고 세지 않는다).
+ */
+export type BossSort = "base" | "share";
+export function bossSections(rows: BossRow[], sort: BossSort = "base") {
+  const weekly = rows.filter(row => row.boss.cycle !== "monthly"); const open = weekly.filter(row => !row.cleared);
+  const counted = open.filter(row => !row.overLimit);
+  if (sort === "share") counted.sort((a, b) => b.share - a.share);
+  return { left: [...counted, ...open.filter(row => row.overLimit)], done: weekly.filter(row => row.cleared), monthly: rows.filter(row => row.boss.cycle === "monthly"),
+    remaining: counted.length, remainingAmount: counted.reduce((sum, row) => sum + row.share, 0), finished: weekly.length > 0 && !counted.length };
+}
+
+/** 저장 실패·실행 취소 때 그 보스의 설정과 처치만 before로 되돌린다. 그사이 바뀐 다른 보스는 그대로 둔다. */
+export function restoreBoss<T extends { settings: Record<string, BossSettingView>; clears: Record<string, BossClearView> }>(current: T, before: T, key: string): T {
+  const settings = { ...current.settings }; const clears = { ...current.clears };
+  if (before.settings[key]) settings[key] = before.settings[key]; else delete settings[key];
+  if (before.clears[key]) clears[key] = before.clears[key]; else delete clears[key];
+  return { ...current, settings, clears };
+}
