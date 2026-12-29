@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { BOSSES, bossKeyOfName, findBoss, levelOf, maxPartyOf, shareOf } from "../src/data/bosses";
 import { bossRows, bossSections, bossTotals, copyPlan, hiddenBosses, judgeState, readSchedulerState, restoreBoss, settingInput, settleState, type BossState } from "../src/services/boss-plan";
 import { isPeriodEnd, monthStart, nextReset, pastDays, periodOf, weekLabel, weekStart } from "../src/services/period";
-import { bossIncome, incomeByMonth } from "../src/services/boss-income";
+import { accountIncome, bossIncome, incomeByMonth } from "../src/services/boss-income";
+import { CAP_SINCE, capGroup, capWeek, isMapleId, mapleIdLabel, overCap } from "../src/services/crystal-cap";
 import { bucketKey, daysBetween, hourly, summarize, total, valueOf, type ProfitRecord } from "../src/services/profit";
 
 const kst = (text: string) => Date.parse(`${text}+09:00`);
@@ -267,4 +268,38 @@ test("bulk boss settings are validated one by one", () => {
   assert.deepEqual(settingInput(boss, { ...ok, difficulty: null, added: false }), { difficulty: null, partySize: 2, added: false, hidden: false });
   for (const bad of [null, "x", {}, { ...ok, difficulty: "extreme" }, { ...ok, difficulty: undefined }, { ...ok, partySize: 0 }, { ...ok, partySize: 99 }, { ...ok, partySize: 1.5 }, { ...ok, partySize: "2" }, { ...ok, added: 1 }, { ...ok, hidden: undefined }])
     assert.equal(settingInput(boss, bad), null, JSON.stringify(bad));
+});
+
+test("the weekly crystal sale limit is shared per maple ID, with challengers worlds counted apart", () => {
+  assert.equal(capGroup({ mapleId: 0, world: "스카니아" }).key, capGroup({ mapleId: 0, world: null }).key, "worlds no longer matter");
+  assert.notEqual(capGroup({ mapleId: 0, world: "스카니아" }).key, capGroup({ mapleId: 1, world: "스카니아" }).key);
+  assert.equal(capGroup({ mapleId: 0, world: "챌린저스2" }).label, "본계정 · 챌린저스 월드");
+  assert.deepEqual([0, 1, 2].map(mapleIdLabel), ["본계정", "부계정", "부계정 2"]);
+  assert.deepEqual([0, 5, 6, -1, 1.5, "1", null].map(isMapleId), [true, true, false, false, false, false, false]);
+  const item = (share: number, cleared = false) => ({ share, cleared });
+  assert.deepEqual(overCap([item(1, true), item(9), item(5), item(3)], 2), [item(5), item(3)], "cleared crystals are sold first, then the expensive ones");
+});
+
+test("crystals over the sale limit leave the account totals but not the list counts", () => {
+  const now = kst("2026-12-29T12:00:00"); const twelve = BOSSES.filter(boss => boss.cycle === "weekly").slice(-12);
+  const settings = Object.fromEntries([...twelve, findBoss("black_mage")!, findBoss("meirin")!].map(boss => [boss.key, { difficulty: boss.levels[0].difficulty, partySize: 1, added: true }]));
+  const entries = (count: number, mapleId: (index: number) => number = () => 0) => Array.from({ length: count }, (_, index) => ({ id: `c${index}`, owner: { mapleId: mapleId(index), world: null }, rows: bossRows(null, settings, {}, now) }));
+  const seven = capWeek(entries(7)); assert.deepEqual([seven.groups[0].count, seven.groups[0].over, seven.plannedCut], [84, 0, 0], "season and monthly bosses are not counted");
+  const eight = capWeek(entries(8)); const cheapest = entries(8).flatMap(entry => entry.rows.filter(row => row.boss.cycle === "weekly").map(row => row.share)).sort((a, b) => a - b).slice(0, 6);
+  assert.deepEqual([eight.groups[0].count, eight.groups[0].over, eight.excluded.size], [96, 6, 6]);
+  assert.equal(eight.plannedCut, cheapest.reduce((sum, value) => sum + value, 0)); assert.equal(eight.clearedCut, 0);
+  assert.deepEqual(bossTotals(entries(8)[0].rows).weekly.count, 12, "each character still shows 12");
+  const split = capWeek(entries(8, index => index % 2)); assert.deepEqual(split.groups.map(group => [group.label, group.count, group.over]), [["본계정", 48, 0], ["부계정", 48, 0]]);
+});
+
+test("past weeks apply the sale limit from the week it became per maple ID", () => {
+  const weekly = BOSSES.filter(boss => boss.cycle === "weekly").slice(-12); const ids = Array.from({ length: 8 }, (_, index) => `c${index}`);
+  const clears = (period: string) => ids.flatMap(characterId => weekly.map(boss => ({ characterId, period, boss: boss.key, price: BigInt(boss.levels[0].price), partySize: 1 })));
+  const sum = (rows: { amount: number; count: number }[]) => [rows.reduce((total, row) => total + row.amount, 0), rows.reduce((total, row) => total + row.count, 0)];
+  const all = clears(CAP_SINCE).map(row => Number(row.price)).sort((a, b) => b - a); const full = all.reduce((total, value) => total + value, 0);
+  const one = ids.map(id => ({ id, mapleId: 0, world: null })); const two = ids.map((id, index) => ({ id, mapleId: index % 2, world: null }));
+  assert.deepEqual(sum(accountIncome(clears(CAP_SINCE), one)), [all.slice(0, 90).reduce((total, value) => total + value, 0), 90]);
+  assert.deepEqual(sum(accountIncome(clears(CAP_SINCE), two)), [full, 96]);
+  assert.deepEqual(sum(accountIncome(clears("2026-11-12"), one)), [full, 96], "earlier weeks are left as they were");
+  assert.deepEqual(sum(accountIncome([...clears(CAP_SINCE), ...clears("2026-11-26")], one))[1], 180, "each week has its own limit");
 });

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { CYCLE_LABEL, DIFFICULTY_LABEL, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } from "@/data/bosses";
 import { addableBosses, bossSections, type BossRow, type BossSort } from "@/services/boss-plan";
+import { CRYSTAL_LIMIT } from "@/services/crystal-cap";
 import { EventDate } from "./BossChips";
 import BossIcon from "./BossIcon";
 import { button, card, eok, eokShort, number } from "./ui";
@@ -18,15 +19,15 @@ export type BossActions = {
   onParty: (row: BossRow, party: number) => void; onClear: (row: BossRow, cleared: boolean) => void;
   onDifficulty: (row: BossRow, difficulty: Difficulty) => void; onRemove: (row: BossRow) => void;
 };
-type ItemProps = BossActions & { row: BossRow; busy: boolean; edit: boolean; now: number };
+type ItemProps = BossActions & { row: BossRow; capped: boolean; busy: boolean; edit: boolean; now: number };
 
 /** 보스 한 줄. 인원은 늘 바로 바꾸고, 난이도와 삭제는 목록 편집에서만 보인다. */
-function BossItem({ row, busy, edit, now, onParty, onClear, onDifficulty, onRemove }: ItemProps) {
+function BossItem({ row, capped, busy, edit, now, onParty, onClear, onDifficulty, onRemove }: ItemProps) {
   const { boss } = row; const fromApi = row.clearSource === "api";
   const pickLevel = edit && !row.cleared && boss.levels.length > 1;
   const notes = [pickLevel ? null : DIFFICULTY_LABEL[row.difficulty],
     edit ? (row.registered ? "게임 스케줄러 등록" : row.added ? "직접 추가" : null) : row.added && !row.registered ? "직접 추가" : null,
-    row.overLimit ? `주간 ${WEEKLY_BOSS_LIMIT}마리 초과 · 수익 제외` : null].filter(Boolean).join(" · ");
+    row.overLimit ? `주간 ${WEEKLY_BOSS_LIMIT}마리 초과 · 수익 제외` : capped ? `계정 한도 ${CRYSTAL_LIMIT}개 초과 · 합계 제외` : null].filter(Boolean).join(" · ");
   const share = boss.auto ? "가격 미정" : eok(row.share);
   function toggle(event: React.MouseEvent<HTMLButtonElement>) {
     // 체크한 줄은 완료 칸으로 옮겨 가 사라지므로, 키보드로 이어서 체크할 수 있게 다음 줄로 초점을 옮긴다.
@@ -34,7 +35,7 @@ function BossItem({ row, busy, edit, now, onParty, onClear, onDifficulty, onRemo
     const index = checks.indexOf(event.currentTarget); (checks[index + 1] ?? checks[index - 1])?.focus({ preventScroll: true });
     onClear(row, true);
   }
-  return <li className={`flex min-h-[68px] items-center gap-2.5 border-t border-line py-2 sm:gap-3.5 ${row.overLimit ? "opacity-60" : ""}`}>
+  return <li className={`flex min-h-[68px] items-center gap-2.5 border-t border-line py-2 sm:gap-3.5 ${row.overLimit || capped ? "opacity-60" : ""}`}>
     <BossIcon boss={boss} />
     <div className="min-w-0 flex-1">
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -80,9 +81,9 @@ function HiddenBosses({ bosses, isBusy, onRestore }: { bosses: Boss[]; isBusy: (
 }
 
 /** 목록에 없는 보스 고르기. 난이도를 누르면 그 난이도로 바로 넣는다. 하드 스우 미만 보스와 끝난 이벤트·시즌 보스는 뺀다(addableBosses). */
-function AddBoss({ options, isBusy, onAdd }: { options: Boss[]; isBusy: (key: string) => boolean; onAdd: (boss: Boss, difficulty: Difficulty) => void }) {
+export function AddBoss({ options, isBusy, onAdd, single = false }: { /** 좁은 창에서 한 줄에 하나씩 보인다. */ single?: boolean; options: Boss[]; isBusy: (key: string) => boolean; onAdd: (boss: Boss, difficulty: Difficulty) => void }) {
   if (!options.length) return <p className="mt-3 rounded-xl bg-surface-2 px-4 py-3 text-sm text-ink-muted">더 추가할 보스가 없습니다.</p>;
-  return <ul className="mt-3 grid gap-2 xl:grid-cols-2" aria-label="추가할 보스">
+  return <ul className={`mt-3 grid gap-2 ${single ? "" : "xl:grid-cols-2"}`} aria-label="추가할 보스">
     {options.map(boss => <li key={boss.key} className="flex items-center gap-3 rounded-xl border border-line bg-surface-2 p-2.5">
       <BossIcon boss={boss} />
       <div className="min-w-0 flex-1">
@@ -122,8 +123,10 @@ function CopyBosses({ targets, saving, onCopy }: { targets: { id: string; name: 
  * 캐릭터 한 명의 보스 목록. 남은 보스를 위에 두고, 잡은 보스는 접어 둔다. 월간 보스(검은 마법사)는 초기화 주기가 달라 따로 둔다.
  * 캐릭터가 바뀌면 편집·펼침 상태를 처음으로 돌리도록 key를 캐릭터 id로 준다.
  */
-export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
+export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, isCapped, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
   rows: BossRow[]; hidden: Boss[]; catalog: Boss[]; now: number; limit: number; sort: BossSort; onSort: (sort: BossSort) => void; isBusy: (key: string) => boolean;
+  /** 메이플ID 판매 한도를 넘겨 계정 합계에서 빠지는 보스인지. */
+  isCapped: (key: string) => boolean;
   /** 넥슨 응답이 불완전할 때의 안내. */
   notice?: React.ReactNode;
   /** 아직 남은 보스가 있는 다음 캐릭터 이름. */
@@ -133,7 +136,7 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
 }) {
   const [edit, setEdit] = useState(false); const [openDone, setOpenDone] = useState(false); const [open, setOpen] = useState<"add" | "copy" | null>(null); const adding = open === "add";
   const { left, done, monthly, remaining, remainingAmount, finished } = bossSections(rows, sort);
-  const item = (row: BossRow) => <BossItem key={row.boss.key} row={row} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
+  const item = (row: BossRow) => <BossItem key={row.boss.key} row={row} capped={isCapped(row.boss.key)} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
   const segment = (on: boolean) => `h-9 rounded-lg px-3.5 text-sm font-semibold ${focus} ${on ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`;
   return <section className={`${card} max-sm:p-4`} aria-labelledby="boss-list-title">
     <div className="flex flex-wrap items-center justify-between gap-2 pb-3">

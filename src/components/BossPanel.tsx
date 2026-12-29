@@ -5,10 +5,12 @@ import { levelOf, maxPartyOf, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } fr
 import { incomeByMonth, type IncomeRow, type MonthIncome } from "@/services/boss-income";
 import { bossRows, bossSections, bossTotals, copyPlan, DEFAULT_SETTING, hiddenBosses, restoreBoss, type BossClearView, type BossRow, type BossSettingView, type BossSort, type BossState } from "@/services/boss-plan";
 import { api, ApiError, errorText, type CharacterView } from "@/services/client";
+import { capWeek, CRYSTAL_LIMIT, MAPLE_IDS, mapleIdLabel } from "@/services/crystal-cap";
 import { bossCatalog, type EventBossView } from "@/services/event-bosses";
 import { monthStart, nextReset, weekLabel, weekStart } from "@/services/period";
 import BossList from "./BossList";
 import BossOverview from "./BossOverview";
+import LastWeek from "./LastWeek";
 import CharacterAvatar from "./CharacterAvatar";
 import NexonKey from "./NexonKey";
 import { button, card, eok, eokShort, field, number, primary, smallButton } from "./ui";
@@ -139,7 +141,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const [toast, setToast] = useState<Toast | null>(null); const toastId = useRef(0);
   const [sort, setSort] = useState<BossSort>("base"); const [moving, setMoving] = useState(false);
   const [mode, setMode] = useState<ViewMode>(() => { try { return localStorage.getItem(VIEW) === "all" ? "all" : "list"; } catch { return "list"; } });
-  const [onlyLeft, setOnlyLeft] = useState(false); const [copying, setCopying] = useState(false);
+  const [onlyLeft, setOnlyLeft] = useState(false); const [lastWeek, setLastWeek] = useState(false); const [copying, setCopying] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // 순서만 바꿨을 때는 다시 받지 않도록 정렬해서 비교한다.
   const ids = characters.map(row => row.id).sort().join(",");
@@ -171,6 +173,8 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const catalog = useMemo(() => bossCatalog(data?.events ?? []), [data?.events]);
   const views = useMemo(() => new Map((data?.characters ?? []).map(row => [row.id, {
     row, rows: bossRows(row.state, row.settings, row.clears, now, catalog), hidden: hiddenBosses(row.state, row.settings, row.clears, now, catalog) }])), [data, now, catalog]);
+  // 메이플ID별 결정석 판매 한도. 캐릭터 자신의 수익에는 넣지 않고 계정 합계에서만 뺀다.
+  const cap = useMemo(() => capWeek(characters.map(row => ({ id: row.id, owner: row, rows: views.get(row.id)?.rows ?? [] }))), [characters, views]);
   const account = useMemo(() => {
     let cleared = 0, planned = 0, monthly = 0, done = 0, total = 0, monthlyDone = 0, monthlyTotal = 0;
     for (const { rows } of views.values()) {
@@ -179,8 +183,9 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
       cleared += totals.weekly.cleared; planned += totals.weekly.planned; monthly += totals.monthly.cleared;
       done += totals.weekly.clearedCount; total += totals.weekly.count;
     }
+    cleared -= cap.clearedCut; planned -= cap.plannedCut;
     return { cleared, planned, monthly, done, total, monthlyDone, monthlyTotal };
-  }, [views]);
+  }, [views, cap]);
   // 종합 표. 지난 주기는 저장된 처치 기록, 이번 주·이번 달은 위 합계(방금 체크한 처치 포함)와 같은 값을 쓴다.
   const months = useMemo(() => {
     if (!data) return [];
@@ -269,6 +274,12 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     catch (failure) { onReorder(before); if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`캐릭터 순서를 저장하지 못했습니다: ${errorText(failure)}`); }
     finally { setMoving(false); }
   }
+  async function moveMapleId(character: CharacterView, mapleId: number) {
+    onCharacterUpdated(character.id, { mapleId }); setNotice("");
+    // 지난 주들의 종합 수익도 한도가 달라지므로 다시 받는다.
+    try { await api(`/api/characters?id=${character.id}`, null, { method: "PATCH", body: JSON.stringify({ mapleId }) }); void load(); }
+    catch (failure) { onCharacterUpdated(character.id, { mapleId: character.mapleId }); if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`계정 구분을 저장하지 못했습니다: ${errorText(failure)}`); }
+  }
   async function remove(character: CharacterView) {
     if (!window.confirm(`${character.name} 캐릭터를 등록 해제할까요?\n이 캐릭터의 메모, 보스 설정·처치 기록, 사냥 기록이 함께 지워지며 되돌릴 수 없습니다.`)) return;
     try { await api(`/api/characters?id=${character.id}`, null, { method: "DELETE" }); onCharactersChanged(); }
@@ -339,6 +350,10 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
         <div aria-hidden className="mt-4 h-2.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${progress}%` }} /></div>
       </section>
 
+      {cap.groups.filter(group => group.over > 0).map(group => <p key={group.key} className="text-pretty rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-[13px]">
+        <b className="text-warning">{group.label} 결정석 {group.count}개</b> · 한 주 판매 한도 {CRYSTAL_LIMIT}개를 넘어 가장 싼 {group.over}개({eokShort(group.overAmount)})를 합계에서 뺐습니다.
+        {group.ids.length > 1 && " 다른 메이플ID의 캐릭터가 섞여 있으면 캐릭터 정보의 '계정'에서 나누세요."}</p>)}
+
       {characters.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2">
         <div role="group" aria-label="보기" className="flex gap-1 rounded-xl border border-line bg-surface-1 p-1 max-sm:w-full">
           {([["list", "캐릭터별"], ["all", "전체 현황"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={(value === "all") === overview} onClick={() => show(value)}
@@ -347,7 +362,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
         {overview && <button type="button" aria-pressed={onlyLeft} onClick={() => setOnlyLeft(!onlyLeft)}
           className={`min-h-11 rounded-xl border px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${onlyLeft ? "border-accent bg-accent/10 text-accent" : "border-line-strong bg-surface-1 hover:bg-surface-2"}`}>남은 캐릭터만 보기</button>}
       </div>}
-      {overview ? <BossOverview entries={characters.map(character => ({ character, rows: views.get(character.id)?.rows ?? null }))} catalog={catalog} onlyLeft={onlyLeft}
+      {overview ? <BossOverview entries={characters.map(character => ({ character, rows: views.get(character.id)?.rows ?? null }))} groups={cap.groups} excluded={cap.excluded} catalog={catalog} onlyLeft={onlyLeft}
         isBusy={(id, key) => busy.has(`${id}|${key}`)} onClear={onClear} onPick={id => { choose(id); show("list"); }} /> : <>
       {/* 캐릭터 탭. 넓은 화면에서는 줄을 바꿔 모두 보이고, 휴대폰에서는 가로로 넘기며 위에 붙어 있다. */}
       <div role="tablist" aria-label="캐릭터" className="flex gap-2 max-sm:sticky max-sm:top-[51px] max-sm:z-20 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:bg-surface-0 max-sm:px-4 max-sm:py-2 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(134px,1fr))]">
@@ -376,7 +391,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
 
       {current && <div id="boss-panel" role="tabpanel" aria-labelledby={`boss-tab-${current.id}`} className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_288px]">
         <BossList key={current.id} rows={view?.rows ?? []} hidden={view?.hidden ?? []} catalog={catalog} now={now} limit={limit} sort={sort} onSort={setSort}
-          isBusy={key => busy.has(`${current.id}|${key}`)} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
+          isBusy={key => busy.has(`${current.id}|${key}`)} isCapped={key => cap.excluded.has(`${current.id}|${key}`)} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
           onParty={(row, size) => onParty(current.id, row, size)} onClear={(row, cleared) => onClear(current.id, row, cleared)} onDifficulty={(row, difficulty) => onDifficulty(current.id, row, difficulty)}
           onRemove={row => onRemove(current.id, row)} onRestore={boss => onRestore(current.id, boss)} onAdd={(boss, difficulty) => onAdd(current.id, boss, difficulty)}
           copyTargets={characters.filter(row => row.id !== current.id)} copying={copying} onCopy={ids => copyTo(current, ids)}
@@ -406,8 +421,14 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
             {view?.row.error && <p className="mt-1 text-xs text-warning">{view.row.error}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
               <button className={`${smallButton} min-h-9`} disabled={loading} onClick={() => void load(true, current.id)}>이 캐릭터 새로고침</button>
+              <button className={`${smallButton} min-h-9`} onClick={() => setLastWeek(true)}>지난주 기록 수정</button>
               <button className={`${smallButton} min-h-9 text-warning`} onClick={() => void remove(current)}>등록 해제</button>
             </div>
+            {characters.length > 1 && <label className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-muted" title="메이플ID마다 결정석 판매 한도를 따로 셉니다. 다른 메이플ID의 캐릭터면 부계정으로 나누세요.">
+              계정(판매 한도 {CRYSTAL_LIMIT}개)
+              <select className="h-11 rounded-lg border border-line-strong bg-surface-2 px-2 text-base font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent sm:h-9 sm:text-sm" value={current.mapleId} onChange={event => void moveMapleId(current, Number(event.target.value))}>
+                {Array.from({ length: MAPLE_IDS }, (_, id) => <option key={id} value={id}>{mapleIdLabel(id)}</option>)}</select>
+            </label>}
             {characters.length > 1 && <div role="group" aria-label="캐릭터 순서" className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-ink-muted">
               <span className="mr-auto tabular-nums">순서 {position + 1} / {characters.length}</span>
               <button className={`${smallButton} min-h-9`} disabled={moving || position === 0} onClick={() => void move(current.id, 0)}>맨 앞</button>
@@ -418,6 +439,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
           <IncomeSummary months={months} now={now} />
         </div>
       </div>}
+      {current && lastWeek && <LastWeek key={current.id} character={current} catalog={catalog} onIncome={income => setData(row => row && { ...row, income })} onClose={() => setLastWeek(false)} onUnauthorized={onUnauthorized} />}
       </>}
     </>}
     {/* 알림 칸은 늘 두어야 화면 낭독기가 새 알림을 읽는다. 휴대폰에서는 아래 탭 위에 띄운다. */}

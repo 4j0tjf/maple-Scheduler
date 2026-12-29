@@ -48,6 +48,8 @@ model Character {
   level        Int?
   image        String?
   memo         String    @default("")
+  /// 메이플ID 구분(0 본계정, 1~ 부계정). 결정석 주간 판매 한도를 메이플ID마다 따로 세는 데만 쓴다.
+  mapleId      Int       @default(0) @map("maple_id")
   /// 탭 순서. 작은 값이 앞이다.
   position     Int       @default(0)
   /// 넥슨 스케줄러 응답(scheduler/character-state)에서 보스 부분만 정리한 마지막 상태.
