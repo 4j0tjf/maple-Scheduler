@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 
 /**
  * 계정의 모든 캐릭터의 주간 보스 상태. 넥슨 스케줄러 저장본이 5분보다 오래됐으면 새로 받는다(?refresh=1이면 30초).
- * ?character=<id>를 주면 그 캐릭터만 새로 받는다. 이번 주·이번 달 처치 기록과 보스 설정을 함께 돌려준다.
+ * ?character=<id>를 주면 그 캐릭터만 새로 받는다. 이번 주·이번 달 처치 기록과 보스 설정, 파티 일정을 함께 돌려준다.
  * 넥슨 조회는 그 계정에 등록한 넥슨 API 키로 하고, 키가 없으면 저장본만 돌려준다(nexon: false).
  * income은 지난 기록까지 모든 처치를 캐릭터·주기(주·달)별 수익으로 묶은 것이다(종합 표, 메이플ID별 판매 한도 적용). 이번 주기 값은 화면이 보스 목록으로 다시 계산한다.
  * events는 이벤트 기간·자동 감지 보스다(화면이 bossCatalog로 보스 목록을 만든다). 키가 있으면 응답 뒤에 이벤트 공지를 확인한다(1시간에 한 번).
@@ -31,10 +31,11 @@ export async function GET(request: Request) {
     }));
     if (key) after(() => refreshEventNotices(key).then(() => {}, error => console.error("[이벤트 보스] 공지 확인 실패", error instanceof Error ? error.message : error)));
     const ids = rows.map(row => row.id);
-    const [characters, settings, clears, events] = await Promise.all([
+    const [characters, settings, clears, plans, events] = await Promise.all([
       prisma.character.findMany({ where: { id: { in: ids } }, select: { id: true, level: true, image: true, className: true, world: true, mapleId: true, bossState: true, bossSyncedAt: true } }),
       prisma.bossSetting.findMany({ where: { characterId: { in: ids } } }),
       prisma.bossClear.findMany({ where: { characterId: { in: ids } } }),
+      prisma.bossPlan.findMany({ where: { characterId: { in: ids } } }),
       eventViews(),
     ]);
     const catalog = bossCatalog(events);
@@ -43,6 +44,7 @@ export async function GET(request: Request) {
       id: character.id, level: character.level, image: character.image, className: character.className, world: character.world,
       state: character.bossState, syncedAt: character.bossSyncedAt?.getTime() ?? null, error: errors.get(character.id) ?? null,
       settings: Object.fromEntries(settings.filter(row => row.characterId === character.id).map(row => [row.boss, { difficulty: row.difficulty, partySize: row.partySize, added: row.added, hidden: row.hidden }])),
+      plans: Object.fromEntries(plans.filter(row => row.characterId === character.id).map(row => [row.boss, { day: row.day, time: row.time, week: row.week, weekDay: row.weekDay, weekTime: row.weekTime, memo: row.memo }])),
       clears: Object.fromEntries(clears.filter(row => row.characterId === character.id && row.period === periodOf(findIn(catalog, row.boss)?.cycle ?? "weekly", now))
         .map(row => [row.boss, { period: row.period, difficulty: row.difficulty, partySize: row.partySize, price: Number(row.price), source: row.source }])),
     })) });

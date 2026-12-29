@@ -65,6 +65,7 @@ model Character {
   account       Account        @relation(fields: [accountId], references: [id], onDelete: Cascade)
   bossSettings  BossSetting[]
   bossClears    BossClear[]
+  bossPlans     BossPlan[]
   bossSnapshots BossSnapshot[]
   hunts         HuntRecord[]
 
@@ -95,6 +96,25 @@ model BossSetting {
 }
 
 /// 보스 처치. 주간 보스는 그 주 목요일, 월간 보스는 그 달 1일(한국 날짜)을 period로 쓴다.
+model BossPlan {
+  characterId String  @map("character_id")
+  /// 보스 key(src/data/bosses.ts). 보스마다 일정은 하나다.
+  boss        String
+  /// 매주 반복하는 요일(목요일부터 0~6)과 한국 시각("21:00"). 이번 주만 있는 일정이면 둘 다 null이다.
+  day         Int?
+  time        String?
+  /// 그 주(목요일 날짜)에만 쓰는 요일·시각. 다른 주에는 day·time을 쓴다.
+  week        String?
+  weekDay     Int?    @map("week_day")
+  weekTime    String? @map("week_time")
+  memo        String  @default("")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([characterId, boss])
+  @@map("boss_plans")
+}
+
 model BossClear {
   characterId String   @map("character_id")
   period      String

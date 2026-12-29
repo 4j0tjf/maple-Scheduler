@@ -19,10 +19,10 @@ export type BossActions = {
   onParty: (row: BossRow, party: number) => void; onClear: (row: BossRow, cleared: boolean) => void;
   onDifficulty: (row: BossRow, difficulty: Difficulty) => void; onRemove: (row: BossRow) => void;
 };
-type ItemProps = BossActions & { row: BossRow; capped: boolean; busy: boolean; edit: boolean; now: number };
+type ItemProps = BossActions & { row: BossRow; when: string | null; capped: boolean; busy: boolean; edit: boolean; now: number };
 
 /** 보스 한 줄. 인원은 늘 바로 바꾸고, 난이도와 삭제는 목록 편집에서만 보인다. */
-function BossItem({ row, capped, busy, edit, now, onParty, onClear, onDifficulty, onRemove }: ItemProps) {
+function BossItem({ row, when, capped, busy, edit, now, onParty, onClear, onDifficulty, onRemove }: ItemProps) {
   const { boss } = row; const fromApi = row.clearSource === "api";
   const pickLevel = edit && !row.cleared && boss.levels.length > 1;
   const notes = [pickLevel ? null : DIFFICULTY_LABEL[row.difficulty],
@@ -45,8 +45,8 @@ function BossItem({ row, capped, busy, edit, now, onParty, onClear, onDifficulty
           : boss.cycle === "season" && <span className="shrink-0 rounded-full bg-surface-3 px-2 py-0.5 text-[11px] font-semibold text-ink-muted" title={boss.note}>{CYCLE_LABEL[boss.cycle]}</span>}
         <EventDate boss={boss} now={now} />
       </p>
-      <p className={`mt-0.5 text-[13px] text-ink-muted ${pickLevel ? "max-sm:hidden" : ""}`}>{notes}
-        <span className="sm:hidden">{notes ? " · " : ""}<b className={`tabular-nums ${row.cleared ? "text-accent" : "text-ink"}`}>{share}</b></span></p>
+      <p className={`mt-0.5 text-[13px] text-ink-muted ${pickLevel ? "max-sm:hidden" : ""}`}>{notes}{when && <>{notes && " · "}<b className="font-semibold tabular-nums text-accent">{when}</b></>}
+        <span className="sm:hidden">{notes || when ? " · " : ""}<b className={`tabular-nums ${row.cleared ? "text-accent" : "text-ink"}`}>{share}</b></span></p>
     </div>
     {pickLevel && <select aria-label={`${boss.name} 난이도`} disabled={busy} value={row.difficulty} className={`${select} w-[88px]`}
       onChange={event => onDifficulty(row, event.target.value as Difficulty)}>
@@ -123,10 +123,12 @@ function CopyBosses({ targets, saving, onCopy }: { targets: { id: string; name: 
  * 캐릭터 한 명의 보스 목록. 남은 보스를 위에 두고, 잡은 보스는 접어 둔다. 월간 보스(검은 마법사)는 초기화 주기가 달라 따로 둔다.
  * 캐릭터가 바뀌면 편집·펼침 상태를 처음으로 돌리도록 key를 캐릭터 id로 준다.
  */
-export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, isCapped, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
+export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, isCapped, whenOf, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
   rows: BossRow[]; hidden: Boss[]; catalog: Boss[]; now: number; limit: number; sort: BossSort; onSort: (sort: BossSort) => void; isBusy: (key: string) => boolean;
   /** 메이플ID 판매 한도를 넘겨 계정 합계에서 빠지는 보스인지. */
   isCapped: (key: string) => boolean;
+  /** 남은 보스의 이번 주 파티 일정("오늘 22:30"). */
+  whenOf: (key: string) => string | null;
   /** 넥슨 응답이 불완전할 때의 안내. */
   notice?: React.ReactNode;
   /** 아직 남은 보스가 있는 다음 캐릭터 이름. */
@@ -136,7 +138,7 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
 }) {
   const [edit, setEdit] = useState(false); const [openDone, setOpenDone] = useState(false); const [open, setOpen] = useState<"add" | "copy" | null>(null); const adding = open === "add";
   const { left, done, monthly, remaining, remainingAmount, finished } = bossSections(rows, sort);
-  const item = (row: BossRow) => <BossItem key={row.boss.key} row={row} capped={isCapped(row.boss.key)} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
+  const item = (row: BossRow) => <BossItem key={row.boss.key} row={row} when={row.cleared ? null : whenOf(row.boss.key)} capped={isCapped(row.boss.key)} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
   const segment = (on: boolean) => `h-9 rounded-lg px-3.5 text-sm font-semibold ${focus} ${on ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`;
   return <section className={`${card} max-sm:p-4`} aria-labelledby="boss-list-title">
     <div className="flex flex-wrap items-center justify-between gap-2 pb-3">

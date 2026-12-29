@@ -4,19 +4,21 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState 
 import { levelOf, maxPartyOf, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } from "@/data/bosses";
 import { incomeByMonth, type IncomeRow, type MonthIncome } from "@/services/boss-income";
 import { bossRows, bossSections, bossTotals, copyPlan, DEFAULT_SETTING, hiddenBosses, restoreBoss, type BossClearView, type BossRow, type BossSettingView, type BossSort, type BossState } from "@/services/boss-plan";
+import { planLabel, weekSchedule, type BossPlanView } from "@/services/boss-schedule";
 import { api, ApiError, errorText, type CharacterView } from "@/services/client";
 import { capWeek, CRYSTAL_LIMIT, MAPLE_IDS, mapleIdLabel } from "@/services/crystal-cap";
 import { bossCatalog, type EventBossView } from "@/services/event-bosses";
 import { monthStart, nextReset, weekLabel, weekStart } from "@/services/period";
 import BossList from "./BossList";
 import BossOverview from "./BossOverview";
+import BossSchedule from "./BossSchedule";
 import LastWeek from "./LastWeek";
 import CharacterAvatar from "./CharacterAvatar";
 import NexonKey from "./NexonKey";
 import { button, card, eok, eokShort, field, number, primary, smallButton } from "./ui";
 
 type BossCharacter = { id: string; level: number | null; image: string | null; className: string | null; world: string | null;
-  state: BossState | null; syncedAt: number | null; error: string | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView> };
+  state: BossState | null; syncedAt: number | null; error: string | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView>; plans: Record<string, BossPlanView> };
 type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[]; events?: EventBossView[] };
 const TAB = "maple-scheduler-boss-tab-v1";
 const left = (ms: number) => { const hours = Math.max(0, Math.floor(ms / 3600_000)); return hours >= 24 ? `${Math.floor(hours / 24)}일 ${hours % 24}시간` : `${hours}시간 ${Math.floor(ms / 60_000) % 60}분`; };
@@ -60,7 +62,7 @@ function Memo({ character, onSaved }: { character: CharacterView; onSaved: (memo
     <span className="flex items-baseline justify-between text-xs font-semibold text-ink-muted">메모
       <span className={`font-normal ${state === "error" ? "text-warning" : "text-ink-faint"}`} aria-live="polite">
         {state === "saving" ? "저장 중…" : state === "dirty" ? "입력 중" : state === "error" ? "저장 실패 · 다시 입력하면 재시도" : "저장됨"}</span></span>
-    <textarea className={`${field} mt-1 h-24 w-full resize-y`} maxLength={2000} value={text} placeholder="파티 일정, 남은 보스, 할 일 등을 적어 두세요."
+    <textarea className={`${field} mt-1 h-24 w-full resize-y`} maxLength={2000} value={text} placeholder="남은 보스, 할 일 등을 적어 두세요."
       onChange={event => { setText(event.target.value); latest.current = event.target.value; setState("dirty");
         if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => void save(), 800); }}
       onBlur={() => { if (timer.current) void save(); }} />
@@ -113,14 +115,14 @@ type Toast = { id: number; text: string; undo: () => void; ms: number };
 const TOAST_MS = 8_000;
 /** 구성 복사는 바뀌는 것이 많아 결과를 살펴볼 시간을 더 준다. */
 const COPY_TOAST_MS = 20_000;
-/** 마지막으로 본 화면(캐릭터별 · 전체 현황)을 이 브라우저에 남긴다. */
+/** 마지막으로 본 화면(캐릭터별 · 전체 현황 · 파티 일정)을 이 브라우저에 남긴다. */
 const VIEW = "scheduler-boss-view";
-type ViewMode = "list" | "all";
+type ViewMode = "list" | "all" | "plan";
 /** 캐릭터 id → 보스 key → 설정. */
 type SettingChanges = Record<string, Record<string, BossSettingView>>;
 
 /**
- * 주간 보스 탭. 화면은 캐릭터별과 전체 현황(BossOverview) 둘이고 마지막에 본 쪽을 기억한다.
+ * 주간 보스 탭. 화면은 캐릭터별, 전체 현황(BossOverview), 파티 일정(BossSchedule) 셋이고 마지막에 본 쪽을 기억한다.
  * 캐릭터별은 위에서부터 이번 주 요약, 캐릭터 선택, 고른 캐릭터의 보스 목록(남은 보스 먼저), 캐릭터 정보·메모, 종합 수익이다.
  * 보스 목록과 클리어 여부는 넥슨 스케줄러 API(게임의 스케줄러 등록 상태)에서 가져오고, 직접 추가·체크도 할 수 있다.
  */
@@ -140,7 +142,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set()); const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<Toast | null>(null); const toastId = useRef(0);
   const [sort, setSort] = useState<BossSort>("base"); const [moving, setMoving] = useState(false);
-  const [mode, setMode] = useState<ViewMode>(() => { try { return localStorage.getItem(VIEW) === "all" ? "all" : "list"; } catch { return "list"; } });
+  const [mode, setMode] = useState<ViewMode>(() => { try { const saved = localStorage.getItem(VIEW); return saved === "all" || saved === "plan" ? saved : "list"; } catch { return "list"; } });
   const [onlyLeft, setOnlyLeft] = useState(false); const [lastWeek, setLastWeek] = useState(false); const [copying, setCopying] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // 순서만 바꿨을 때는 다시 받지 않도록 정렬해서 비교한다.
@@ -186,6 +188,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     cleared -= cap.clearedCut; planned -= cap.plannedCut;
     return { cleared, planned, monthly, done, total, monthlyDone, monthlyTotal };
   }, [views, cap]);
+  const schedule = useMemo(() => weekSchedule((data?.characters ?? []).map(row => ({ id: row.id, rows: views.get(row.id)?.rows ?? [], plans: row.plans })), now), [data, views, now]);
   // 종합 표. 지난 주기는 저장된 처치 기록, 이번 주·이번 달은 위 합계(방금 체크한 처치 포함)와 같은 값을 쓴다.
   const months = useMemo(() => {
     if (!data) return [];
@@ -234,11 +237,25 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     if (cleared) clears[row.boss.key] = { period: row.period, difficulty: row.difficulty, partySize: row.partySize, price: levelOf(row.boss, row.difficulty)!.price, source: "manual" };
     else delete clears[row.boss.key];
     return { ...character, clears };
-  }, { text: `${mode === "all" ? `${characters.find(item => item.id === id)?.name} ` : ""}${row.boss.name} ${cleared ? "처치 완료" : "체크 해제"}`, request: postClear(id, row, !cleared) });
+  }, { text: `${mode !== "list" ? `${characters.find(item => item.id === id)?.name} ` : ""}${row.boss.name} ${cleared ? "처치 완료" : "체크 해제"}`, request: postClear(id, row, !cleared) });
   // 삭제: 게임 스케줄러에 등록돼 있어도 목록에서 뺀다(챌린저스 월드가 끝난 뒤에도 넥슨 API에 남는 시즌 보스 등).
   const onRemove = (id: string, row: BossRow) => change(id, row.boss, { hidden: true, added: false, difficulty: null }, `${row.boss.name} 목록에서 삭제`);
   const onRestore = (id: string, boss: Boss) => change(id, boss, { hidden: false });
   const onAdd = (id: string, boss: Boss, difficulty: Difficulty) => change(id, boss, { added: true, difficulty, hidden: false }, `${boss.name} 목록에 추가`);
+  /** 보스 하나의 파티 일정을 저장한다(null이면 삭제). 화면을 먼저 바꾸고, 실패하면 그 일정만 되돌린다. */
+  async function savePlan(id: string, boss: Boss, plan: BossPlanView | null, text?: string) {
+    const before = latest.current?.characters.find(row => row.id === id)?.plans[boss.key] ?? null; const token = `${id}|${boss.key}`;
+    if (busy.has(token)) return;
+    const apply = (next: BossPlanView | null) => patchCharacter(id, character => { const plans = { ...character.plans }; if (next) plans[boss.key] = next; else delete plans[boss.key]; return { ...character, plans }; });
+    setBusy(current => new Set(current).add(token)); setNotice(""); setToast(null); apply(plan);
+    try {
+      await api("/api/bosses/plans", null, { method: "PUT", body: JSON.stringify({ character: id, boss: boss.key, plan }) });
+      if (text) setToast({ id: ++toastId.current, ms: TOAST_MS, text, undo: () => void savePlan(id, boss, before) });
+    } catch (failure) {
+      apply(before);
+      if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`${boss.name} 일정을 저장하지 못했습니다: ${errorText(failure)}`);
+    } finally { setBusy(current => { const next = new Set(current); next.delete(token); return next; }); }
+  }
   /** 여러 캐릭터의 보스 설정을 한 번에 저장한다(처치 기록은 그대로). 실패하면 바꾼 설정만 되돌린다. text를 주면 실행 취소 알림을 띄운다. */
   async function saveSettings(changes: SettingChanges, text?: string) {
     const before: SettingChanges = {};
@@ -281,7 +298,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     catch (failure) { onCharacterUpdated(character.id, { mapleId: character.mapleId }); if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`계정 구분을 저장하지 못했습니다: ${errorText(failure)}`); }
   }
   async function remove(character: CharacterView) {
-    if (!window.confirm(`${character.name} 캐릭터를 등록 해제할까요?\n이 캐릭터의 메모, 보스 설정·처치 기록, 사냥 기록이 함께 지워지며 되돌릴 수 없습니다.`)) return;
+    if (!window.confirm(`${character.name} 캐릭터를 등록 해제할까요?\n이 캐릭터의 메모, 보스 설정·처치 기록·파티 일정, 사냥 기록이 함께 지워지며 되돌릴 수 없습니다.`)) return;
     try { await api(`/api/characters?id=${character.id}`, null, { method: "DELETE" }); onCharactersChanged(); }
     catch (failure) { setNotice(errorText(failure, "등록 해제하지 못했습니다.")); }
   }
@@ -294,7 +311,10 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const position = current ? characters.indexOf(current) : -1;
   // 다음에 볼 캐릭터: 지금 캐릭터 뒤에서부터 찾고, 없으면 앞에서 찾는다.
   const next = [...characters.slice(position + 1), ...characters.slice(0, Math.max(0, position))].find(row => { const rows = views.get(row.id)?.rows; return !!rows && bossSections(rows).remaining > 0; });
-  const overview = mode === "all" && characters.length > 1;
+  // 캐릭터가 하나면 전체 현황은 캐릭터별과 같아 보이지 않는다.
+  const shown: ViewMode = mode === "all" && characters.length < 2 ? "list" : mode; const overview = shown === "all";
+  const tabs: [ViewMode, string][] = [["list", "캐릭터별"], ...(characters.length > 1 ? [["all", "전체 현황"] as [ViewMode, string]] : []), ["plan", "파티 일정"]];
+  const today = schedule.filter(item => !item.row.cleared && planLabel(item, now).startsWith("오늘")).length;
   const progress = account.planned ? Math.min(100, account.cleared / account.planned * 100) : 0;
 
   return <div className="min-w-0 space-y-4 sm:space-y-5">
@@ -354,15 +374,17 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
         <b className="text-warning">{group.label} 결정석 {group.count}개</b> · 한 주 판매 한도 {CRYSTAL_LIMIT}개를 넘어 가장 싼 {group.over}개({eokShort(group.overAmount)})를 합계에서 뺐습니다.
         {group.ids.length > 1 && " 다른 메이플ID의 캐릭터가 섞여 있으면 캐릭터 정보의 '계정'에서 나누세요."}</p>)}
 
-      {characters.length > 1 && <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div role="group" aria-label="보기" className="flex gap-1 rounded-xl border border-line bg-surface-1 p-1 max-sm:w-full">
-          {([["list", "캐릭터별"], ["all", "전체 현황"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={(value === "all") === overview} onClick={() => show(value)}
-            className={`min-h-9 rounded-lg px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent max-sm:flex-1 ${(value === "all") === overview ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`}>{label}</button>)}
+          {tabs.map(([value, label]) => <button key={value} type="button" aria-pressed={value === shown} onClick={() => show(value)}
+            className={`min-h-9 rounded-lg px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent max-sm:flex-1 max-sm:px-2 ${value === shown ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`}>{label}{value === "plan" && today > 0 && <span className="ml-1.5 tabular-nums text-accent" title="오늘 남은 일정">{today}<span className="sr-only">개 오늘 남음</span></span>}</button>)}
         </div>
         {overview && <button type="button" aria-pressed={onlyLeft} onClick={() => setOnlyLeft(!onlyLeft)}
           className={`min-h-11 rounded-xl border px-4 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${onlyLeft ? "border-accent bg-accent/10 text-accent" : "border-line-strong bg-surface-1 hover:bg-surface-2"}`}>남은 캐릭터만 보기</button>}
-      </div>}
-      {overview ? <BossOverview entries={characters.map(character => ({ character, rows: views.get(character.id)?.rows ?? null }))} groups={cap.groups} excluded={cap.excluded} catalog={catalog} onlyLeft={onlyLeft}
+      </div>
+      {shown === "plan" ? <BossSchedule entries={characters.map(character => ({ character, rows: views.get(character.id)?.rows ?? [], plans: views.get(character.id)?.row.plans ?? {} }))} current={selected ?? ""} now={now}
+        isBusy={(id, key) => busy.has(`${id}|${key}`)} onClear={onClear} onSave={(id, row, plan) => void savePlan(id, row.boss, plan, `${characters.find(item => item.id === id)?.name ?? ""} ${row.boss.name} 일정 ${plan ? "저장" : "삭제"}`)} />
+        : overview ? <BossOverview entries={characters.map(character => ({ character, rows: views.get(character.id)?.rows ?? null }))} groups={cap.groups} excluded={cap.excluded} catalog={catalog} onlyLeft={onlyLeft}
         isBusy={(id, key) => busy.has(`${id}|${key}`)} onClear={onClear} onPick={id => { choose(id); show("list"); }} /> : <>
       {/* 캐릭터 탭. 넓은 화면에서는 줄을 바꿔 모두 보이고, 휴대폰에서는 가로로 넘기며 위에 붙어 있다. */}
       <div role="tablist" aria-label="캐릭터" className="flex gap-2 max-sm:sticky max-sm:top-[51px] max-sm:z-20 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:bg-surface-0 max-sm:px-4 max-sm:py-2 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(134px,1fr))]">
@@ -391,7 +413,8 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
 
       {current && <div id="boss-panel" role="tabpanel" aria-labelledby={`boss-tab-${current.id}`} className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_288px]">
         <BossList key={current.id} rows={view?.rows ?? []} hidden={view?.hidden ?? []} catalog={catalog} now={now} limit={limit} sort={sort} onSort={setSort}
-          isBusy={key => busy.has(`${current.id}|${key}`)} isCapped={key => cap.excluded.has(`${current.id}|${key}`)} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
+          isBusy={key => busy.has(`${current.id}|${key}`)} isCapped={key => cap.excluded.has(`${current.id}|${key}`)}
+          whenOf={key => { const item = schedule.find(item => item.characterId === current.id && item.row.boss.key === key); return item ? planLabel(item, now) : null; }} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
           onParty={(row, size) => onParty(current.id, row, size)} onClear={(row, cleared) => onClear(current.id, row, cleared)} onDifficulty={(row, difficulty) => onDifficulty(current.id, row, difficulty)}
           onRemove={row => onRemove(current.id, row)} onRestore={boss => onRestore(current.id, boss)} onAdd={(boss, difficulty) => onAdd(current.id, boss, difficulty)}
           copyTargets={characters.filter(row => row.id !== current.id)} copying={copying} onCopy={ids => copyTo(current, ids)}
