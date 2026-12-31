@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BOSSES, bossKeyOfName, findBoss, levelOf, maxPartyOf, shareOf } from "../src/data/bosses";
+import { BOSS_RATIO } from "../src/data/boss-ratio";
 import { bossRows, bossSections, bossTotals, copyPlan, hiddenBosses, judgeState, readSchedulerState, restoreBoss, settingInput, settleState, type BossState } from "../src/services/boss-plan";
 import { isPeriodEnd, monthStart, nextReset, pastDays, periodOf, weekLabel, weekStart } from "../src/services/period";
 import { accountIncome, bossIncome, incomeByMonth } from "../src/services/boss-income";
@@ -207,6 +208,21 @@ test("hunting profit adds meso and fragment value and groups by day, Thursday we
   const all = total(rows); assert.equal(all.profit, 360_000_000); assert.equal(all.ms, 3 * 3600_000);
   assert.equal(hourly(all), 120_000_000); assert.equal(hourly(total([record({ endedAt: kst("2026-10-03T10:05:00") })])), null, "too short to rate");
   assert.deepEqual(daysBetween("2026-09-29", "2026-10-02"), ["2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"]);
+});
+
+test("ratio sort lists easier bosses first, then bosses missing from the table, then over-limit ones", () => {
+  for (const [key, ratios] of Object.entries(BOSS_RATIO)) for (const difficulty of Object.keys(ratios)) assert.ok(levelOf(findBoss(key)!, difficulty), `${key} ${difficulty}`);
+  const now = kst("2026-10-03T12:00:00");
+  const pick = (entries: [string, string][]) => Object.fromEntries(entries.map(([key, difficulty]) => [key, { difficulty, partySize: 1, added: true }]));
+  const order = (settings: ReturnType<typeof pick>) => bossSections(bossRows(null, settings, {}, now), "ratio").left.map(row => `${row.boss.key}:${row.difficulty}`);
+  // 하드 스우·데미안은 기준표에 없어 목록 순서대로 뒤에 온다.
+  assert.deepEqual(order(pick([["lotus", "hard"], ["damien", "hard"], ["lucid", "hard"], ["will", "hard"], ["verus_hilla", "hard"], ["chosen_seren", "hard"], ["guardian_kalos", "easy"]])),
+    ["will:hard", "verus_hilla:hard", "lucid:hard", "guardian_kalos:easy", "chosen_seren:hard", "lotus:hard", "damien:hard"]);
+  assert.deepEqual(order(pick([["lucid", "hard"], ["verus_hilla", "normal"], ["chosen_seren", "normal"], ["guardian_kalos", "normal"]])),
+    ["verus_hilla:normal", "lucid:hard", "chosen_seren:normal", "guardian_kalos:normal"], "difficulty decides the ratio");
+  const thirteen = BOSSES.filter(boss => boss.cycle === "weekly").slice(-13).map(boss => [boss.key, boss.levels[0].difficulty] as [string, string]);
+  const left = bossSections(bossRows(null, pick(thirteen), {}, now), "ratio").left;
+  assert.equal(left.length, 13); assert.deepEqual(left.map(row => row.overLimit), [...Array(12).fill(false), true]);
 });
 
 test("boss list sections keep what is left first, park over-limit bosses last and leave the 13/12 count alone", () => {

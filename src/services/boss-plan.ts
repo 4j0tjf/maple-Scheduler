@@ -1,4 +1,5 @@
 import { autoBossKey, BOSSES, bossKeyOfName, findBoss, isDifficulty, levelOf, LOW_TIER_BOSSES, maxPartyOf, shareOf, WEEKLY_BOSS_LIMIT, type Boss, type Cycle, type Difficulty } from "@/data/bosses";
+import { ratioOf } from "@/data/boss-ratio";
 import { autoDifficulty, eventEnded } from "./event-bosses";
 import { addDays, koreaDate, periodOf } from "./period";
 
@@ -189,12 +190,14 @@ export function addableBosses(catalog: Boss[], shown: ReadonlySet<string>, now: 
 /**
  * 보스 목록 화면의 나눔. 주간·시즌 보스는 남은 것과 잡은 것으로, 월간 보스는 따로 둔다.
  * remaining·remainingAmount는 앞으로 잡으면 수익이 되는 보스만 센다(12마리 초과로 수익에서 빠지는 보스는 목록 맨 뒤에 두고 세지 않는다).
+ * sort: base는 보스 목록 순서, share는 결정석 몫이 큰 순서, ratio는 배율 기준표(boss-ratio)로 쉬운 보스부터다. 기준표에 없는 보스는 뒤에 목록 순서대로 둔다.
  */
-export type BossSort = "base" | "share";
+export type BossSort = "base" | "share" | "ratio";
 export function bossSections(rows: BossRow[], sort: BossSort = "base") {
   const weekly = rows.filter(row => row.boss.cycle !== "monthly"); const open = weekly.filter(row => !row.cleared);
   const counted = open.filter(row => !row.overLimit);
   if (sort === "share") counted.sort((a, b) => b.share - a.share);
+  if (sort === "ratio") counted.sort((a, b) => ratioOf(b.boss.key, b.difficulty) - ratioOf(a.boss.key, a.difficulty));
   return { left: [...counted, ...open.filter(row => row.overLimit)], done: weekly.filter(row => row.cleared), monthly: rows.filter(row => row.boss.cycle === "monthly"),
     remaining: counted.length, remainingAmount: counted.reduce((sum, row) => sum + row.share, 0), finished: weekly.length > 0 && !counted.length };
 }

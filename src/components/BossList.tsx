@@ -99,6 +99,8 @@ export function AddBoss({ options, isBusy, onAdd, single = false }: { /** 좁은
   </ul>;
 }
 
+const SORTS: [BossSort, string][] = [["base", "기본순"], ["share", "수익순"], ["ratio", "배율순"]];
+
 /** 이 캐릭터의 보스 구성을 받을 캐릭터 고르기. */
 function CopyBosses({ targets, saving, onCopy }: { targets: { id: string; name: string }[]; saving: boolean; onCopy: (ids: string[]) => void }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -146,11 +148,11 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
         <span className="ml-1.5 text-sm font-medium tabular-nums text-ink-muted">{eok(remainingAmount)}</span></h2>
       <div className="flex items-center gap-1.5 sm:gap-2">
         <div role="group" aria-label="정렬" className="flex gap-0.5 rounded-xl border border-line p-[3px] max-sm:hidden">
-          <button type="button" aria-pressed={sort === "base"} className={segment(sort === "base")} onClick={() => onSort("base")}>기본순</button>
-          <button type="button" aria-pressed={sort === "share"} className={segment(sort === "share")} onClick={() => onSort("share")}>수익순</button>
+          {SORTS.map(([key, label]) => <button key={key} type="button" aria-pressed={sort === key} className={segment(sort === key)} onClick={() => onSort(key)}>{label}</button>)}
         </div>
-        <button type="button" aria-pressed={sort === "share"} onClick={() => onSort(sort === "share" ? "base" : "share")}
-          className={`h-11 rounded-lg border border-line-strong px-3 text-[13px] font-semibold sm:hidden ${focus} ${sort === "share" ? "bg-surface-3 text-ink" : "text-ink-muted"}`}>수익순</button>
+        <select aria-label="정렬" value={sort} onChange={event => onSort(event.target.value as BossSort)} className={`${select} sm:hidden`}>
+          {SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
         <button type="button" aria-pressed={edit} disabled={!rows.length} onClick={() => setEdit(!edit)} className={`${button} h-11 max-sm:px-3 max-sm:text-[13px]`}>
           <span className="sm:hidden">{edit ? "완료" : "편집"}</span><span className="max-sm:hidden">{edit ? "편집 끝내기" : "목록 편집"}</span></button>
       </div>
@@ -185,6 +187,7 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
     <HiddenBosses bosses={hidden} isBusy={isBusy} onRestore={onRestore} />
     <p className="mt-3 text-pretty text-xs leading-relaxed text-ink-faint">게임 스케줄러에 등록한 보스와 클리어 여부는 넥슨 Open API에서 5분마다 가져옵니다(게임 반영은 몇 분 늦을 수 있음). 아직 반영되지 않은 처치는 직접 체크하세요.
       결정석 몫은 1인 판매가 ÷ 인원(소수점 버림)이고, 예상 수익에는 몫이 큰 순서로 캐릭터당 주간 보스 {limit}마리까지만 넣습니다.
+      배율순은 환산 주스탯 배율을 옮겨 적은 고정 기준표로 쉬운 보스부터 보여 주며, 기준표에 없는 보스는 뒤에 둡니다.
       이벤트·신규 보스는 게임 스케줄러에 나오면 자동으로 추가되고, 이벤트 기간이 끝나면 빠집니다.</p>
   </section>;
 }
