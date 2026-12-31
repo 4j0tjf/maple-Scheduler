@@ -68,6 +68,7 @@ model Character {
   bossPlans     BossPlan[]
   bossSnapshots BossSnapshot[]
   loots         LootRecord[]
+  lootIgnores   LootIgnore[]
   hunts         HuntRecord[]
 
   @@unique([accountId, name])
@@ -150,15 +151,33 @@ model LootRecord {
   price       BigInt?
   /// 경매장 수수료(%). 저장할 때 고른 값이라 나중에 등급이 바뀌어도 그대로다.
   fee         Int
-  /// 보스 분배 기록에서 가져왔으면 그 기록의 id. 직접 넣은 기록은 null이다(가져오기는 아직 없다).
+  /// 보스 분배(maple-boos-loot)의 파티격 id. 분배 추천으로 넣은 기록에만 있다.
   raidId      String?  @map("raid_id")
+  /// 마지막으로 확인한 분배 기록의 버전과 그때 추천한 내 몫. 그 뒤 분배 금액이 바뀌었는지 가리는 데 쓴다.
+  raidVersion Int?     @map("raid_version")
+  raidAmount  BigInt?  @map("raid_amount")
+  /// 분배로 실제 받은 메소. null이면 판매가·수수료·인원으로 내 몫을 계산한다.
+  amount      BigInt?
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
 
+  @@unique([characterId, raidId])
   @@index([characterId, period])
   @@map("loot_records")
+}
+
+/// 추천에서 숨긴 보스 분배. 캐릭터마다 따로 숨긴다.
+model LootIgnore {
+  characterId String   @map("character_id")
+  raidId      String   @map("raid_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@id([characterId, raidId])
+  @@map("loot_ignores")
 }
 
 /// 넥슨 스케줄러의 지난 날짜 조회(date=YYYY-MM-DD) 결과. 날마다 그날이 끝난 상태와 그날 접속했는지(state.loggedIn)를 남긴다.

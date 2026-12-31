@@ -1,4 +1,5 @@
 import "server-only";
+import { readSplitState, type SplitState } from "./split";
 
 /**
  * 솔 에르다 조각 시세는 maple-market이 수집한다.
@@ -7,6 +8,14 @@ import "server-only";
  */
 const MARKET_URL = (process.env.MARKET_URL ?? "http://127.0.0.1:3000").replace(/\/$/, "");
 const PRICE = `${MARKET_URL}/api/hunting/price`;
+
+/** 보스 분배 기록 전체(로그인 없이 볼 수 있는 공유 목록). 시세 사이트가 꺼져 있거나 형식이 다르면 null이다. */
+export async function readSplit(): Promise<SplitState | null> {
+  try {
+    const response = await fetch(`${MARKET_URL}/api/boss-loot`, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+    return response.ok ? readSplitState(await response.json()) : null;
+  } catch { return null; }
+}
 
 export type Quote = { status: string; average: string | null; error?: string; [key: string]: unknown };
 const unavailable = (error: string): Quote => ({ status: "UNAVAILABLE", average: null, error });

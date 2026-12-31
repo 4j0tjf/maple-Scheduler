@@ -11,7 +11,7 @@ import { isLootPeriod, lootInput, lootShare, type LootView } from "../src/servic
 import { addDays, weekStart } from "../src/services/period";
 
 const NOW = Date.parse("2026-12-31T12:00:00+09:00");
-const loot = (change: Partial<LootView> = {}): LootView => ({ id: "1", characterId: "a", period: "2026-12-24", boss: "lucid", difficulty: "hard", item: "몽환의 벨트", partySize: 1, price: null, fee: 3, ...change });
+const loot = (change: Partial<LootView> = {}): LootView => ({ id: "1", characterId: "a", period: "2026-12-24", boss: "lucid", difficulty: "hard", item: "몽환의 벨트", partySize: 1, price: null, fee: 3, amount: null, split: false, ...change });
 
 test("물욕템 내 몫은 보스 분배와 같이 수수료를 빼고 인원으로 나누며, 판매 전이면 0이다", () => {
   assert.equal(lootShare({ price: 1_000_000_000, fee: 3, partySize: 3 }), 323_333_333);
@@ -60,7 +60,7 @@ async function loadRoute() {
 }
 
 test("물욕템 API는 자기 캐릭터의 기록만 넣고 고치고 지운다", async () => {
-  type Row = { id: string; characterId: string; period: string; boss: string; difficulty: string; item: string; partySize: number; price: bigint | null; fee: number };
+  type Row = { id: string; characterId: string; period: string; boss: string; difficulty: string; item: string; partySize: number; price: bigint | null; fee: number; amount: bigint | null; raidId: string | null };
   const rows = new Map<string, Row>(); const owner: Record<string, string> = { ca: "a", cb: "b" };
   (globalThis as typeof globalThis & { __lootTestDb?: unknown }).__lootTestDb = {
     account: { findUnique: async ({ where }: { where: { id: string } }) => ({ id: where.id, username: where.id, passwordHash: `hash-${where.id}` }) },
@@ -68,7 +68,7 @@ test("물욕템 API는 자기 캐릭터의 기록만 넣고 고치고 지운다"
     eventBoss: { findMany: async () => [] },
     lootRecord: {
       findFirst: async ({ where }: { where: { id: string; character: { accountId: string } } }) => { const row = rows.get(where.id); return row && owner[row.characterId] === where.character.accountId ? row : null; },
-      create: async ({ data }: { data: Omit<Row, "id"> }) => { const row = { id: `r${rows.size + 1}`, ...data }; rows.set(row.id, row); return row; },
+      create: async ({ data }: { data: Omit<Row, "id" | "amount" | "raidId"> }) => { const row = { id: `r${rows.size + 1}`, amount: null, raidId: null, ...data }; rows.set(row.id, row); return row; },
       update: async ({ where, data }: { where: { id: string }; data: Partial<Row> }) => { const row = { ...rows.get(where.id)!, ...data }; rows.set(row.id, row); return row; },
       delete: async ({ where }: { where: { id: string } }) => rows.delete(where.id),
     },
@@ -83,10 +83,14 @@ test("물욕템 API는 자기 캐릭터의 기록만 넣고 고치고 지운다"
   assert.equal((await call("POST", "a", { ...body, difficulty: "normal" })).status, 400); assert.equal((await call("POST", "a", { ...body, period: addDays(period, 1) })).status, 400);
   assert.equal(rows.size, 0);
   const created = await call("POST", "a", body); assert.equal(created.status, 201);
-  const { loot: saved } = await created.json() as { loot: LootView }; assert.deepEqual(saved, { id: "r1", characterId: "ca", boss: "lucid", difficulty: "hard", period, item: "몽환의 벨트", partySize: 2, price: null, fee: 3 });
+  const { loot: saved } = await created.json() as { loot: LootView }; assert.deepEqual(saved, { id: "r1", characterId: "ca", boss: "lucid", difficulty: "hard", period, item: "몽환의 벨트", partySize: 2, price: null, fee: 3, amount: null, split: false });
   const sold = { item: saved.item, partySize: 2, price: 1_500_000_000, fee: 5 };
   assert.equal((await call("PATCH", "b", sold, "r1")).status, 404); assert.equal((await call("PATCH", "a", { ...sold, item: "거대한 공포" }, "r1")).status, 400);
   const patched = await call("PATCH", "a", sold, "r1"); assert.equal(patched.status, 200); assert.equal(((await patched.json()) as { loot: LootView }).loot.price, 1_500_000_000); assert.equal(rows.get("r1")!.price, 1_500_000_000n);
+  // 보스 분배에서 넣은 기록은 받은 금액만 고친다.
+  rows.set("r9", { ...rows.get("r1")!, id: "r9", raidId: "raid", amount: 700n });
+  assert.equal((await call("PATCH", "a", sold, "r9")).status, 400); assert.equal((await call("PATCH", "b", { amount: 650 }, "r9")).status, 404);
+  assert.equal((await call("PATCH", "a", { amount: 650, price: 1 }, "r9")).status, 200); assert.equal(rows.get("r9")!.amount, 650n); assert.equal(rows.get("r9")!.price, 1_500_000_000n); rows.delete("r9");
   assert.equal((await call("DELETE", "b", undefined, "r1")).status, 404); assert.equal(rows.size, 1);
   assert.equal((await call("DELETE", "a", undefined, "r1")).status, 200); assert.equal(rows.size, 0);
 });
