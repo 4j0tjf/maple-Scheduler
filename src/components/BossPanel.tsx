@@ -8,18 +8,21 @@ import { planLabel, weekSchedule, type BossPlanView } from "@/services/boss-sche
 import { api, ApiError, errorText, type CharacterView } from "@/services/client";
 import { capWeek, CRYSTAL_LIMIT, MAPLE_IDS, mapleIdLabel } from "@/services/crystal-cap";
 import { bossCatalog, type EventBossView } from "@/services/event-bosses";
+import type { LootView } from "@/services/loot";
 import { monthStart, nextReset, weekLabel, weekStart } from "@/services/period";
 import BossList from "./BossList";
 import BossOverview from "./BossOverview";
 import BossSchedule from "./BossSchedule";
 import LastWeek from "./LastWeek";
+import LootDialog, { type LootTarget } from "./LootDialog";
+import LootMonth from "./LootMonth";
 import CharacterAvatar from "./CharacterAvatar";
 import NexonKey from "./NexonKey";
 import { button, card, eok, eokShort, field, number, primary, smallButton } from "./ui";
 
 type BossCharacter = { id: string; level: number | null; image: string | null; className: string | null; world: string | null;
   state: BossState | null; syncedAt: number | null; error: string | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView>; plans: Record<string, BossPlanView> };
-type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[]; events?: EventBossView[] };
+type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[]; events?: EventBossView[]; loot: LootView[] };
 const TAB = "maple-scheduler-boss-tab-v1";
 const left = (ms: number) => { const hours = Math.max(0, Math.floor(ms / 3600_000)); return hours >= 24 ? `${Math.floor(hours / 24)}일 ${hours % 24}시간` : `${hours}시간 ${Math.floor(ms / 60_000) % 60}분`; };
 const ago = (at: number | null, now: number) => {
@@ -71,10 +74,10 @@ function Memo({ character, onSaved }: { character: CharacterView; onSaved: (memo
 
 const shortDate = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
 /**
- * 계정 전체 결정석 수익 종합. 한 달의 주(목~수)별 수익과 월간 보스, 그 달 총 수익. 이번 주가 든 달을 먼저 보이고 ‹ ›로 지난 달을 본다.
+ * 계정 전체 보스 수익 종합. 한 달의 주(목~수)별 결정석 수익과 물욕템, 월간 보스, 그 달 총 수익. 물욕템을 누르면 그 달 내역을 연다. 이번 주가 든 달을 먼저 보이고 ‹ ›로 지난 달을 본다.
  * 주는 시작일(목요일)이 속한 달에 넣는다(10/29~11/4 주는 10월).
  */
-function IncomeSummary({ months, now }: { months: MonthIncome[]; now: number }) {
+function IncomeSummary({ months, now, onLoot }: { months: MonthIncome[]; now: number; onLoot: (month: string) => void }) {
   const home = Math.max(0, months.findIndex(month => month.weeks.some(week => week.current)));
   const [offset, setOffset] = useState(0);
   const index = Math.min(months.length - 1, Math.max(0, home + offset)); const month = months[index];
@@ -99,6 +102,9 @@ function IncomeSummary({ months, now }: { months: MonthIncome[]; now: number }) 
         </p>
         <div aria-hidden className="mt-1 h-1 overflow-hidden rounded-full bg-surface-3"><div className={`h-full ${week.current ? "bg-accent" : "bg-line-strong"}`} style={{ width: `${week.amount / best * 100}%` }} /></div>
       </li>)}
+      <li><button type="button" className="-mx-2 flex min-h-9 w-[calc(100%+1rem)] items-center justify-between gap-2 rounded-lg px-2 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent" title={`${title}월 물욕템 내역`} onClick={() => onLoot(month.month)}>
+        <span className="font-semibold text-accent">물욕템{month.unsold > 0 && <span className="ml-1.5 text-xs font-medium text-ink-muted">판매 전 {month.unsold}개</span>}</span>
+        <span>{value(month.loot)}<span aria-hidden className="ml-1.5 text-ink-faint">›</span></span></button></li>
       <li className="flex items-baseline justify-between gap-2"><span className="font-semibold text-accent">월간 보스</span>{value(month.monthly)}</li>
     </ul>
     <p className="mt-3 flex items-baseline justify-between gap-2 border-t border-line pt-3">
@@ -143,7 +149,9 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const [toast, setToast] = useState<Toast | null>(null); const toastId = useRef(0);
   const [sort, setSort] = useState<BossSort>("base"); const [moving, setMoving] = useState(false);
   const [mode, setMode] = useState<ViewMode>(() => { try { const saved = localStorage.getItem(VIEW); return saved === "all" || saved === "plan" ? saved : "list"; } catch { return "list"; } });
-  const [onlyLeft, setOnlyLeft] = useState(false); const [lastWeek, setLastWeek] = useState(false); const [copying, setCopying] = useState(false);
+  const [onlyLeft, setOnlyLeft] = useState(false); const [lastWeek, setLastWeek] = useState(false);
+  // 물욕템 추가·수정 창과 그 달 내역 창. 내역·지난주 기록 위에 추가 창이 겹쳐 열린다.
+  const [lootTarget, setLootTarget] = useState<LootTarget | null>(null); const [lootMonth, setLootMonth] = useState<string | null>(null); const [copying, setCopying] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // 순서만 바꿨을 때는 다시 받지 않도록 정렬해서 비교한다.
   const ids = characters.map(row => row.id).sort().join(",");
@@ -195,7 +203,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     const week = weekStart(now); const month = monthStart(now);
     const past = data.income.filter(row => row.period !== (row.cycle === "monthly" ? month : week));
     return incomeByMonth([...past, { characterId: "", period: week, cycle: "weekly", amount: account.cleared, count: 0, dropped: 0 },
-      { characterId: "", period: month, cycle: "monthly", amount: account.monthly, count: 0, dropped: 0 }], now);
+      { characterId: "", period: month, cycle: "monthly", amount: account.monthly, count: 0, dropped: 0 }], now, data.loot);
   }, [data, now, account]);
 
   function patchCharacter(id: string, change: (row: BossCharacter) => BossCharacter) {
@@ -298,7 +306,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     catch (failure) { onCharacterUpdated(character.id, { mapleId: character.mapleId }); if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`계정 구분을 저장하지 못했습니다: ${errorText(failure)}`); }
   }
   async function remove(character: CharacterView) {
-    if (!window.confirm(`${character.name} 캐릭터를 등록 해제할까요?\n이 캐릭터의 메모, 보스 설정·처치 기록·파티 일정, 사냥 기록이 함께 지워지며 되돌릴 수 없습니다.`)) return;
+    if (!window.confirm(`${character.name} 캐릭터를 등록 해제할까요?\n이 캐릭터의 메모, 보스 설정·처치 기록·파티 일정·물욕템, 사냥 기록이 함께 지워지며 되돌릴 수 없습니다.`)) return;
     try { await api(`/api/characters?id=${character.id}`, null, { method: "DELETE" }); onCharactersChanged(); }
     catch (failure) { setNotice(errorText(failure, "등록 해제하지 못했습니다.")); }
   }
@@ -417,6 +425,8 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
           whenOf={key => { const item = schedule.find(item => item.characterId === current.id && item.row.boss.key === key); return item ? planLabel(item, now) : null; }} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
           onParty={(row, size) => onParty(current.id, row, size)} onClear={(row, cleared) => onClear(current.id, row, cleared)} onDifficulty={(row, difficulty) => onDifficulty(current.id, row, difficulty)}
           onRemove={row => onRemove(current.id, row)} onRestore={boss => onRestore(current.id, boss)} onAdd={(boss, difficulty) => onAdd(current.id, boss, difficulty)}
+          lootsOf={row => (data?.loot ?? []).filter(loot => loot.characterId === current.id && loot.boss === row.boss.key && loot.period === row.period)}
+          onLoot={(row, loot) => setLootTarget({ character: current, boss: row.boss, difficulty: loot?.difficulty ?? row.difficulty, period: row.period, partySize: row.partySize, loot })}
           copyTargets={characters.filter(row => row.id !== current.id)} copying={copying} onCopy={ids => copyTo(current, ids)}
           notice={view?.row.state?.weeklyStale ? <p className="mb-3 rounded-lg bg-surface-2 px-3 py-2 text-xs text-ink-muted">
             {view.row.state.registrationFallback
@@ -459,10 +469,15 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
               <button className={`${smallButton} min-h-9`} disabled={moving || position === characters.length - 1} onClick={() => void move(current.id, position + 1)}>뒤로</button>
             </div>}
           </section>
-          <IncomeSummary months={months} now={now} />
+          <IncomeSummary months={months} now={now} onLoot={setLootMonth} />
         </div>
       </div>}
-      {current && lastWeek && <LastWeek key={current.id} character={current} catalog={catalog} onIncome={income => setData(row => row && { ...row, income })} onClose={() => setLastWeek(false)} onUnauthorized={onUnauthorized} />}
+      {current && lastWeek && <LastWeek key={current.id} character={current} catalog={catalog} loots={(data?.loot ?? []).filter(loot => loot.characterId === current.id)} onLoot={target => setLootTarget({ character: current, ...target })} onIncome={income => setData(row => row && { ...row, income })} onClose={() => setLastWeek(false)} onUnauthorized={onUnauthorized} />}
+      {data && lootMonth && <LootMonth month={lootMonth} loots={data.loot} names={new Map(characters.map(row => [row.id, row.name]))} catalog={catalog} onClose={() => setLootMonth(null)}
+        onEdit={(loot, boss) => { const owner = characters.find(row => row.id === loot.characterId); if (owner) setLootTarget({ character: owner, boss, difficulty: loot.difficulty, period: loot.period, partySize: loot.partySize, loot }); }} />}
+      {lootTarget && <LootDialog target={lootTarget} onClose={() => setLootTarget(null)} onUnauthorized={onUnauthorized}
+        onSaved={loot => setData(row => row && { ...row, loot: row.loot.some(item => item.id === loot.id) ? row.loot.map(item => item.id === loot.id ? loot : item) : [...row.loot, loot] })}
+        onDeleted={id => setData(row => row && { ...row, loot: row.loot.filter(item => item.id !== id) })} />}
       </>}
     </>}
     {/* 알림 칸은 늘 두어야 화면 낭독기가 새 알림을 읽는다. 휴대폰에서는 아래 탭 위에 띄운다. */}

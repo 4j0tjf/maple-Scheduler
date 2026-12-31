@@ -5,9 +5,10 @@ import { DIFFICULTY_LABEL, levelOf, maxPartyOf, shareOf, type Boss, type Difficu
 import { bossIncome, type IncomeRow } from "@/services/boss-income";
 import { addableBosses, type BossClearView } from "@/services/boss-plan";
 import { api, ApiError, errorText } from "@/services/client";
+import type { LootView } from "@/services/loot";
 import { weekLabel } from "@/services/period";
 import BossIcon from "./BossIcon";
-import { AddBoss } from "./BossList";
+import { AddBoss, LootChips } from "./BossList";
 import { button, eok, eokShort, number } from "./ui";
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
@@ -18,7 +19,9 @@ type Clears = Record<string, BossClearView>;
  * 캐릭터 한 명의 지난주 처치 기록을 고치는 창. 빠진 처치를 넣고 인원을 바로잡는다.
  * 넥슨이 확인한 처치는 인원만, 직접 넣은 처치는 난이도·삭제까지 바꿀 수 있다. 고칠 때마다 바로 저장한다.
  */
-export default function LastWeek({ character, catalog, onIncome, onClose, onUnauthorized }: {
+export default function LastWeek({ character, catalog, loots, onLoot, onIncome, onClose, onUnauthorized }: {
+  /** 이 캐릭터의 물욕템. onLoot는 추가·수정 창을 연다. */
+  loots: LootView[]; onLoot: (target: { boss: Boss; difficulty: Difficulty; period: string; partySize: number; loot?: LootView }) => void;
   character: { id: string; name: string }; catalog: Boss[]; onIncome: (income: IncomeRow[]) => void; onClose: () => void; onUnauthorized: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null); const [data, setData] = useState<{ period: string; clears: Clears } | null>(null);
@@ -59,7 +62,9 @@ export default function LastWeek({ character, catalog, onIncome, onClose, onUnau
           return <li key={boss.key} className="flex min-h-[64px] flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-line py-2">
             <BossIcon boss={boss} size="sm" />
             <div className="min-w-0 flex-1"><p className="truncate text-[15px] font-semibold" title={boss.name}>{boss.name}</p>
-              <p className="text-[13px] tabular-nums text-ink-muted">{!manual && <>{DIFFICULTY_LABEL[difficulty]} · <span className="text-success">넥슨 확인</span> · </>}{boss.auto ? "가격 미정" : eok(shareOf(clear.price, clear.partySize))}</p></div>
+              <p className="text-[13px] tabular-nums text-ink-muted">{!manual && <>{DIFFICULTY_LABEL[difficulty]} · <span className="text-success">넥슨 확인</span> · </>}{boss.auto ? "가격 미정" : eok(shareOf(clear.price, clear.partySize))}</p>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 empty:hidden"><LootChips boss={boss} difficulty={difficulty} loots={loots.filter(loot => loot.boss === boss.key && loot.period === data!.period)}
+                onLoot={loot => onLoot({ boss, difficulty: loot?.difficulty ?? difficulty, period: data!.period, partySize: clear.partySize, loot })} /></div></div>
             {manual && boss.levels.length > 1 && <select aria-label={`${boss.name} 지난주 난이도`} className={`${select} w-[88px]`} value={difficulty} disabled={saving}
               onChange={event => { const next = event.target.value as Difficulty; void save(boss, { cleared: true, difficulty: next, partySize: Math.min(clear.partySize, maxPartyOf(boss, next)) }); }}>
               {boss.levels.map(level => <option key={level.difficulty} value={level.difficulty}>{DIFFICULTY_LABEL[level.difficulty]}</option>)}</select>}

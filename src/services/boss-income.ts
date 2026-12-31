@@ -1,5 +1,6 @@
 import { findBoss, shareOf, WEEKLY_BOSS_LIMIT } from "@/data/bosses";
 import { CAP_SINCE, capGroup, overCap } from "./crystal-cap";
+import { lootMonth, lootShare, type LootView } from "./loot";
 import { monthStart, weekStart } from "./period";
 
 /**
@@ -53,7 +54,8 @@ export function accountIncome(clears: { characterId: string; period: string; bos
 }
 
 export type WeekIncome = { start: string; end: string; amount: number; current: boolean };
-export type MonthIncome = { month: string; weeks: WeekIncome[]; monthly: number; total: number };
+/** loot는 그 달에 얻은 물욕템의 내 몫 합계, unsold는 아직 팔지 않은 수다. */
+export type MonthIncome = { month: string; weeks: WeekIncome[]; loot: number; unsold: number; monthly: number; total: number };
 
 const DAY = 24 * 3600_000;
 const dateOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
@@ -61,16 +63,17 @@ const previousMonth = (month: string) => { const [year, number] = month.split("-
 
 /**
  * 달별 수익. 주는 시작일(목요일)이 속한 달에 넣는다(10/29~11/4 주는 10월). 그 달의 모든 주를 보이고(아직 오지 않은 주 포함) 기록이 없으면 0이다.
- * 처치 기록이 있는 가장 이른 달부터 이번 달까지, 최근 달이 앞에 온다.
+ * 물욕템은 얻은 주기가 속한 달에 넣고 주별 금액에는 더하지 않는다.
+ * 처치·물욕템 기록이 있는 가장 이른 달부터 이번 달까지, 최근 달이 앞에 온다.
  */
-export function incomeByMonth(rows: IncomeRow[], now: number): MonthIncome[] {
+export function incomeByMonth(rows: IncomeRow[], now: number, loots: LootView[] = []): MonthIncome[] {
   const thisWeek = weekStart(now); const thisMonth = monthStart(now).slice(0, 7);
   const weekly = new Map<string, number>(); const monthly = new Map<string, number>();
   for (const row of rows) {
     if (row.cycle === "monthly") monthly.set(row.period.slice(0, 7), (monthly.get(row.period.slice(0, 7)) ?? 0) + row.amount);
     else weekly.set(row.period, (weekly.get(row.period) ?? 0) + row.amount);
   }
-  const first = [...rows.map(row => row.period.slice(0, 7)), thisMonth].sort()[0];
+  const first = [...rows.map(row => row.period.slice(0, 7)), ...loots.map(lootMonth), thisMonth].sort()[0];
   const months: MonthIncome[] = [];
   for (let month = thisMonth; month >= first; month = previousMonth(month)) {
     const weeks: WeekIncome[] = [];
@@ -81,7 +84,8 @@ export function incomeByMonth(rows: IncomeRow[], now: number): MonthIncome[] {
       weeks.push({ start: key, end: dateOf(day + 6 * DAY), amount: weekly.get(key) ?? 0, current: key === thisWeek });
     }
     const boss = monthly.get(month) ?? 0;
-    months.push({ month, weeks, monthly: boss, total: weeks.reduce((sum, week) => sum + week.amount, 0) + boss });
+    const found = loots.filter(row => lootMonth(row) === month); const loot = found.reduce((sum, row) => sum + lootShare(row), 0);
+    months.push({ month, weeks, loot, unsold: found.filter(row => row.price === null).length, monthly: boss, total: weeks.reduce((sum, week) => sum + week.amount, 0) + loot + boss });
   }
   return months;
 }
