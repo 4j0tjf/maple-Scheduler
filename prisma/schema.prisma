@@ -67,6 +67,7 @@ model Character {
   bossClears    BossClear[]
   bossPlans     BossPlan[]
   bossSnapshots BossSnapshot[]
+  loots         LootRecord[]
   hunts         HuntRecord[]
 
   @@unique([accountId, name])
@@ -132,6 +133,32 @@ model BossClear {
   @@id([characterId, period, boss])
   @@index([period])
   @@map("boss_clears")
+}
+
+/// 보스에서 얻은 물욕템. 처치 기록과 따로 두어 체크를 풀어도 남고, 한 주기에 같은 물욕템을 여러 번 넣을 수 있다.
+model LootRecord {
+  id          String   @id @default(uuid())
+  characterId String   @map("character_id")
+  /// 얻은 주기의 첫날. BossClear.period와 같다(주간 보스는 목요일, 월간 보스는 1일).
+  period      String
+  boss        String
+  difficulty  String
+  /// 물욕템 이름(src/data/boss-loot.ts).
+  item        String
+  partySize   Int      @map("party_size")
+  /// 판매가. 아직 팔지 않았으면 null이다.
+  price       BigInt?
+  /// 경매장 수수료(%). 저장할 때 고른 값이라 나중에 등급이 바뀌어도 그대로다.
+  fee         Int
+  /// 보스 분배 기록에서 가져왔으면 그 기록의 id. 직접 넣은 기록은 null이다(가져오기는 아직 없다).
+  raidId      String?  @map("raid_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  character Character @relation(fields: [characterId], references: [id], onDelete: Cascade)
+
+  @@index([characterId, period])
+  @@map("loot_records")
 }
 
 /// 넥슨 스케줄러의 지난 날짜 조회(date=YYYY-MM-DD) 결과. 날마다 그날이 끝난 상태와 그날 접속했는지(state.loggedIn)를 남긴다.

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { createPortal } from "react-dom";
 import { DIFFICULTY_LABEL, type Boss, type Difficulty } from "@/data/bosses";
 import { bossLoot, type LootItem } from "@/data/boss-loot";
+import LootIcon from "./LootIcon";
 import styles from "./LootPreview.module.css";
 
 const POSITIONS = { auto: "자동 배치", row: "행 위아래", bar: "하단 바" };
@@ -32,17 +33,7 @@ function LootList({ preview }: { preview: Preview }) {
     {boss.cycle === "season" && <p className="px-4 pt-2 text-xs text-ink-muted">시즌 주요 보상 · 난이도별 획득 여부는 다를 수 있습니다.</p>}
     <ul className={styles.list}>
       {items.map(item => <li key={item.name}>
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-line bg-surface-2">
-          {/* eslint-disable-next-line @next/next/no-img-element -- 분배 사이트와 넥슨의 원본 픽셀 아이콘 */}
-          <img src={item.icon} alt="" width={32} height={32} referrerPolicy="no-referrer"
-            className="size-7 object-contain [image-rendering:pixelated]"
-            onError={event => {
-              const image = event.currentTarget;
-              if (item.icon.startsWith("/boss-loot-icons/") && image.getAttribute("src") === item.icon) {
-                image.src = "https://open.api.nexon.com/static/maplestory/item/icon/" + item.icon.split("/").pop()!.slice(0, -4);
-              } else image.hidden = true;
-            }} />
-        </span>
+        <LootIcon icon={item.icon} />
         <span className={styles.description}>
           <span className="break-keep text-[13px] font-medium">{item.name}</span>
           {combined && <span className="break-keep text-[11px] font-semibold text-ink-muted">
