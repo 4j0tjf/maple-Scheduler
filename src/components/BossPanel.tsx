@@ -16,6 +16,7 @@ import BossSchedule from "./BossSchedule";
 import LastWeek from "./LastWeek";
 import LootDialog, { type LootTarget } from "./LootDialog";
 import LootMonth from "./LootMonth";
+import LootSplit, { type SplitOverview } from "./LootSplit";
 import CharacterAvatar from "./CharacterAvatar";
 import NexonKey from "./NexonKey";
 import { button, card, eok, eokShort, field, number, primary, smallButton } from "./ui";
@@ -151,12 +152,19 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
   const [mode, setMode] = useState<ViewMode>(() => { try { const saved = localStorage.getItem(VIEW); return saved === "all" || saved === "plan" ? saved : "list"; } catch { return "list"; } });
   const [onlyLeft, setOnlyLeft] = useState(false); const [lastWeek, setLastWeek] = useState(false);
   // 물욕템 추가·수정 창과 그 달 내역 창. 내역·지난주 기록 위에 추가 창이 겹쳐 열린다.
-  const [lootTarget, setLootTarget] = useState<LootTarget | null>(null); const [lootMonth, setLootMonth] = useState<string | null>(null); const [copying, setCopying] = useState(false);
+  const [lootTarget, setLootTarget] = useState<LootTarget | null>(null); const [lootMonth, setLootMonth] = useState<string | null>(null);
+  // 보스 분배 추천. 보스 정보와 따로 받아 분배 사이트가 느리거나 꺼져 있어도 이 화면은 그대로 쓴다.
+  const [split, setSplit] = useState<SplitOverview | null>(null); const [splitOpen, setSplitOpen] = useState(false);
+  const [copying, setCopying] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // 순서만 바꿨을 때는 다시 받지 않도록 정렬해서 비교한다.
   const ids = characters.map(row => row.id).sort().join(",");
+  const loadSplit = useCallback(async () => {
+    try { setSplit(await api<SplitOverview>("/api/loot/split")); }
+    catch (failure) { if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setSplit(null); }
+  }, [onUnauthorized]);
   const load = useCallback(async (refresh = false, only?: string) => {
-    setLoading(true); setError("");
+    setLoading(true); setError(""); void loadSplit();
     try {
       const query = new URLSearchParams({ ...(refresh ? { refresh: "1" } : {}), ...(only ? { character: only } : {}) });
       const next = await api<BossData>(`/api/bosses?${query}`);
@@ -164,7 +172,7 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
       for (const row of next.characters) onCharacterUpdated(row.id, { level: row.level, image: row.image, className: row.className, world: row.world });
     } catch (failure) { if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setError(errorText(failure, "보스 정보를 불러오지 못했습니다.")); }
     finally { setLoading(false); }
-  }, [onCharacterUpdated, onUnauthorized]);
+  }, [loadSplit, onCharacterUpdated, onUnauthorized]);
   // 캐릭터가 바뀔 때(등록·해제)와 넥슨 API 키를 바꿨을 때 다시 받고, 5분마다 넥슨 저장본을 새로 받는다.
   useEffect(() => {
     const first = setTimeout(() => void load(), 0); const timer = setInterval(() => void load(), 5 * 60_000);
@@ -291,6 +299,12 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     if (!plans.length) { setNotice("고른 캐릭터의 구성이 이미 같습니다."); return true; }
     return saveSettings(Object.fromEntries(plans), `${from.name} 구성을 ${ids.length}명에게 복사`);
   }
+  /** 추천을 처리한 결과로 추천과 물욕템 기록을 함께 바꾼다. */
+  function applySplit(next: SplitOverview) { setSplit(next); setData(row => row && { ...row, loot: next.loot }); }
+  async function restoreSplit() {
+    try { const next = await api<SplitOverview>("/api/loot/split", null, { method: "DELETE" }); applySplit(next); setLootMonth(null); setSplitOpen(true); }
+    catch (failure) { if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else { setLootMonth(null); setNotice(`숨긴 추천을 불러오지 못했습니다: ${errorText(failure)}`); } }
+  }
   /** 캐릭터 순서 바꾸기. 고른 캐릭터를 to 자리로 옮기고 저장한다. */
   async function move(id: string, to: number) {
     const before = characters.map(row => row.id); const order = before.filter(item => item !== id); order.splice(to, 0, id);
@@ -377,6 +391,10 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
         </div>
         <div aria-hidden className="mt-4 h-2.5 overflow-hidden rounded-full bg-surface-3"><div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${progress}%` }} /></div>
       </section>
+
+      {!!split?.suggestions.length && <button type="button" onClick={() => setSplitOpen(true)}
+        className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 text-left text-[13px] hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+        <span className="text-pretty"><b className="text-accent">보스 분배 추천 {split.suggestions.length}건</b> · 분배가 끝난 물욕템을 수익에 추가할 수 있습니다.</span><span className="shrink-0 font-semibold text-accent">보기 ›</span></button>}
 
       {cap.groups.filter(group => group.over > 0).map(group => <p key={group.key} className="text-pretty rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-[13px]">
         <b className="text-warning">{group.label} 결정석 {group.count}개</b> · 한 주 판매 한도 {CRYSTAL_LIMIT}개를 넘어 가장 싼 {group.over}개({eokShort(group.overAmount)})를 합계에서 뺐습니다.
@@ -473,11 +491,12 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
         </div>
       </div>}
       {current && lastWeek && <LastWeek key={current.id} character={current} catalog={catalog} loots={(data?.loot ?? []).filter(loot => loot.characterId === current.id)} onLoot={target => setLootTarget({ character: current, ...target })} onIncome={income => setData(row => row && { ...row, income })} onClose={() => setLastWeek(false)} onUnauthorized={onUnauthorized} />}
-      {data && lootMonth && <LootMonth month={lootMonth} loots={data.loot} names={new Map(characters.map(row => [row.id, row.name]))} catalog={catalog} onClose={() => setLootMonth(null)}
+      {data && lootMonth && <LootMonth month={lootMonth} loots={data.loot} names={new Map(characters.map(row => [row.id, row.name]))} catalog={catalog} ignored={split?.ignored ?? 0} available={!!split?.available} onRestore={() => void restoreSplit()} onClose={() => setLootMonth(null)}
         onEdit={(loot, boss) => { const owner = characters.find(row => row.id === loot.characterId); if (owner) setLootTarget({ character: owner, boss, difficulty: loot.difficulty, period: loot.period, partySize: loot.partySize, loot }); }} />}
+      {splitOpen && <LootSplit suggestions={split?.suggestions ?? []} names={new Map(characters.map(row => [row.id, row.name]))} onChanged={applySplit} onReload={() => void loadSplit()} onClose={() => setSplitOpen(false)} onUnauthorized={onUnauthorized} />}
       {lootTarget && <LootDialog target={lootTarget} onClose={() => setLootTarget(null)} onUnauthorized={onUnauthorized}
-        onSaved={loot => setData(row => row && { ...row, loot: row.loot.some(item => item.id === loot.id) ? row.loot.map(item => item.id === loot.id ? loot : item) : [...row.loot, loot] })}
-        onDeleted={id => setData(row => row && { ...row, loot: row.loot.filter(item => item.id !== id) })} />}
+        onSaved={loot => { setData(row => row && { ...row, loot: row.loot.some(item => item.id === loot.id) ? row.loot.map(item => item.id === loot.id ? loot : item) : [...row.loot, loot] }); void loadSplit(); }}
+        onDeleted={id => { setData(row => row && { ...row, loot: row.loot.filter(item => item.id !== id) }); void loadSplit(); }} />}
       </>}
     </>}
     {/* 알림 칸은 늘 두어야 화면 낭독기가 새 알림을 읽는다. 휴대폰에서는 아래 탭 위에 띄운다. */}

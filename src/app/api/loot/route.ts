@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { denied, json, LOGIN_REQUIRED, readJson, sameSite, sessionAccount } from "@/services/access";
 import { findIn } from "@/services/event-bosses";
 import { eventCatalog } from "@/services/event-sync";
-import { isLootPeriod, lootInput, lootView, type LootForm } from "@/services/loot";
+import { isLootPeriod, LOOT_PRICE_MAX, lootInput, lootView, type LootForm } from "@/services/loot";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,13 +29,17 @@ export async function POST(request: Request) {
   } catch { return denied("저장소에 연결할 수 없습니다.", 503); }
 }
 
-/** ?id=<기록> 물욕템·인원·판매가·수수료를 고친다. 캐릭터·보스·난이도·주는 바꾸지 않는다. */
+/** ?id=<기록> 물욕템·인원·판매가·수수료를 고친다. 캐릭터·보스·난이도·주는 바꾸지 않는다. 보스 분배에서 넣은 기록은 받은 금액({ amount })만 고친다. */
 export async function PATCH(request: Request) {
   const cross = sameSite(request); if (cross) return cross;
   const body = await readJson(request); if (!body) return denied("요청 형식이 올바르지 않습니다.", 400);
   try {
     const account = await sessionAccount(request); if (!account) return denied(LOGIN_REQUIRED, 401);
     const row = await own(account.id, request); if (!row) return denied("물욕템 기록을 찾을 수 없습니다.", 404);
+    if (row.raidId !== null) {
+      const { amount } = body; if (typeof amount !== "number" || !Number.isInteger(amount) || amount < 1 || amount > LOOT_PRICE_MAX) return denied(`받은 금액은 1~${LOOT_PRICE_MAX.toLocaleString("ko-KR")} 메소입니다.`, 400);
+      return json({ loot: lootView(await prisma.lootRecord.update({ where: { id: row.id }, data: { amount: BigInt(amount) } })) });
+    }
     const boss = findIn(await eventCatalog(), row.boss); if (!boss) return denied("보스가 올바르지 않습니다.", 400);
     const form = lootInput(boss, row.difficulty, body, row.item); if (typeof form === "string") return denied(form, 400);
     return json({ loot: lootView(await prisma.lootRecord.update({ where: { id: row.id }, data: stored(form) })) });
