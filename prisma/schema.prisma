@@ -17,6 +17,8 @@ model Account {
   /// 이 계정이 등록한 넥슨 Open API 키. 이 계정 캐릭터의 넥슨 조회(캐릭터 등록·보스 동기화·지난 날짜 채우기·사냥 효율)에 쓴다.
   /// 없으면 넥슨 정보 없이 이름만 쓴다. 화면에는 앞머리(test_·live_)와 끝 4자만 보낸다.
   nexonApiKey  String?  @map("nexon_api_key")
+  /// 직접 정한 보스 목록 순서(보스 key). 모든 캐릭터가 같이 쓴다. 비어 있으면 기본 순서다.
+  bossOrder    String[] @default([]) @map("boss_order")
   createdAt    DateTime @default(now()) @map("created_at")
 
   characters Character[]

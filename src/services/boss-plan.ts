@@ -191,12 +191,35 @@ export function addableBosses(catalog: Boss[], shown: ReadonlySet<string>, now: 
  * remaining·remainingAmount는 앞으로 잡으면 수익이 되는 보스만 센다(12마리 초과로 수익에서 빠지는 보스는 목록 맨 뒤에 두고 세지 않는다).
  */
 export type BossSort = "base" | "share";
-export function bossSections(rows: BossRow[], sort: BossSort = "base") {
+/** own이면 직접 정한 순서(orderRows)라 초과한 보스도 놓은 자리에 둔다. */
+export function bossSections(rows: BossRow[], sort: BossSort = "base", own = false) {
   const weekly = rows.filter(row => row.boss.cycle !== "monthly"); const open = weekly.filter(row => !row.cleared);
   const counted = open.filter(row => !row.overLimit);
   if (sort === "share") counted.sort((a, b) => b.share - a.share);
-  return { left: [...counted, ...open.filter(row => row.overLimit)], done: weekly.filter(row => row.cleared), monthly: rows.filter(row => row.boss.cycle === "monthly"),
+  return { left: own && sort === "base" ? open : [...counted, ...open.filter(row => row.overLimit)], done: weekly.filter(row => row.cleared), monthly: rows.filter(row => row.boss.cycle === "monthly"),
     remaining: counted.length, remainingAmount: counted.reduce((sum, row) => sum + row.share, 0), finished: weekly.length > 0 && !counted.length };
+}
+
+/** 직접 정한 순서를 보스 전체로 채운다. 순서를 정한 뒤 생긴 보스는 기본 순서에서 바로 앞에 있던 보스 뒤에 넣는다. */
+export function bossOrder(catalog: Boss[], saved: string[]): string[] {
+  const known = new Set(catalog.map(boss => boss.key)); const order = saved.filter(key => known.has(key)); const placed = new Set(order);
+  catalog.forEach((boss, index) => { if (placed.has(boss.key)) return; order.splice(index ? order.indexOf(catalog[index - 1].key) + 1 : 0, 0, boss.key); placed.add(boss.key); });
+  return order;
+}
+/** 목록을 직접 정한 순서로. 정하지 않았으면 그대로 둔다. */
+export function orderRows(rows: BossRow[], catalog: Boss[], saved: string[]): BossRow[] {
+  if (!saved.length) return rows;
+  const place = new Map(bossOrder(catalog, saved).map((key, index) => [key, index])); return [...rows].sort((a, b) => place.get(a.boss.key)! - place.get(b.boss.key)!);
+}
+/**
+ * 화면에 보이는 목록(shown)에서 from번째를 to번째로 옮긴 전체 순서. 지금 안 보이는 보스(잡은 보스, 다른 캐릭터의 보스)의 순서는 그대로다.
+ * 먼저 보이는 보스끼리는 보이는 순서대로 맞춘다(기본순에서는 초과한 보스가 맨 뒤에 보인다). 아래로 옮기면 새로 지나친 보스 바로 뒤, 위로 옮기면 바로 앞에 둔다.
+ */
+export function moveBoss(order: string[], shown: string[], from: number, to: number): string[] {
+  const key = shown[from]; const beside = shown[to]; if (key === undefined || beside === undefined || from === to) return order;
+  const seen = new Set(shown); let at = 0; const next = order.map(item => seen.has(item) ? shown[at++] : item).filter(item => item !== key);
+  next.splice(next.indexOf(beside) + (to > from ? 1 : 0), 0, key);
+  return next;
 }
 
 /** 저장 실패·실행 취소 때 그 보스의 설정과 처치만 before로 되돌린다. 그사이 바뀐 다른 보스는 그대로 둔다. */

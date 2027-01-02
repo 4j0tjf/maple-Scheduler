@@ -8,6 +8,7 @@ import { CRYSTAL_LIMIT } from "@/services/crystal-cap";
 import { lootShare, type LootView } from "@/services/loot";
 import { EventDate } from "./BossChips";
 import BossIcon from "./BossIcon";
+import SortableRows, { type SortSlot } from "./SortableRows";
 import { button, card, eok, eokShort, number } from "./ui";
 
 const focus = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
@@ -21,7 +22,7 @@ export type BossActions = {
   onParty: (row: BossRow, party: number) => void; onClear: (row: BossRow, cleared: boolean) => void;
   onDifficulty: (row: BossRow, difficulty: Difficulty) => void; onRemove: (row: BossRow) => void;
 };
-type ItemProps = BossActions & { row: BossRow; loots: LootView[]; onLoot: (row: BossRow, loot?: LootView) => void; when: string | null; capped: boolean; busy: boolean; edit: boolean; now: number };
+type ItemProps = BossActions & { row: BossRow; loots: LootView[]; onLoot: (row: BossRow, loot?: LootView) => void; when: string | null; capped: boolean; busy: boolean; edit: boolean; now: number; sort: SortSlot };
 
 /**
  * 이번 주기에 얻은 물욕템과 추가 버튼. 누르면 그 기록을 고치거나 판매가를 넣는다. 보스 목록과 지난주 기록이 같이 쓴다.
@@ -37,7 +38,7 @@ export function LootChips({ boss, difficulty, loots, onLoot }: { boss: Boss; dif
 }
 
 /** 보스 한 줄. 인원은 늘 바로 바꾸고, 난이도와 삭제는 목록 편집에서만 보인다. */
-function BossItem({ row, loots, onLoot, when, capped, busy, edit, now, onParty, onClear, onDifficulty, onRemove }: ItemProps) {
+function BossItem({ row, loots, onLoot, when, capped, busy, edit, now, sort, onParty, onClear, onDifficulty, onRemove }: ItemProps) {
   const { boss } = row; const fromApi = row.clearSource === "api";
   const pickLevel = edit && !row.cleared && boss.levels.length > 1;
   const notes = [pickLevel ? null : DIFFICULTY_LABEL[row.difficulty],
@@ -50,7 +51,9 @@ function BossItem({ row, loots, onLoot, when, capped, busy, edit, now, onParty, 
     const index = checks.indexOf(event.currentTarget); (checks[index + 1] ?? checks[index - 1])?.focus({ preventScroll: true });
     onClear(row, true);
   }
-  return <li className={`flex min-h-[68px] items-center gap-2.5 border-t border-line py-2 sm:gap-3.5 ${row.overLimit || capped ? "opacity-60" : ""}`}>
+  return <li style={sort.style} className={`flex min-h-[68px] items-center gap-2.5 border-t border-line py-2 sm:gap-3.5 ${row.overLimit || capped ? "opacity-60" : ""} ${sort.className}`}>
+    {/* 휴대폰의 목록 편집은 난이도 칸이 더 있어 손잡이를 둘 자리가 없다. */}
+    {edit ? <div className="contents max-sm:hidden">{sort.handle}</div> : sort.handle}
     <BossIcon boss={boss} />
     <div className="min-w-0 flex-1">
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -139,8 +142,10 @@ function CopyBosses({ targets, saving, onCopy }: { targets: { id: string; name: 
  * 캐릭터 한 명의 보스 목록. 남은 보스를 위에 두고, 잡은 보스는 접어 둔다. 월간 보스(검은 마법사)는 초기화 주기가 달라 따로 둔다.
  * 캐릭터가 바뀌면 편집·펼침 상태를 처음으로 돌리도록 key를 캐릭터 id로 준다.
  */
-export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, isBusy, isCapped, whenOf, lootsOf, onLoot, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
-  rows: BossRow[]; hidden: Boss[]; catalog: Boss[]; now: number; limit: number; sort: BossSort; onSort: (sort: BossSort) => void; isBusy: (key: string) => boolean;
+export default function BossList({ rows, hidden, catalog, now, limit, sort, onSort, ordered, onMove, onResetOrder, isBusy, isCapped, whenOf, lootsOf, onLoot, notice, next, onNext, onRestore, onAdd, copyTargets, copying, onCopy, ...actions }: BossActions & {
+  rows: BossRow[]; hidden: Boss[]; catalog: Boss[]; now: number; limit: number; sort: BossSort; onSort: (sort: BossSort) => void;
+  /** 직접 정한 순서를 쓰는 중인지. onMove는 보이는 목록(keys)에서 from번째를 to번째로 옮긴다. */
+  ordered: boolean; onMove: (keys: string[], from: number, to: number) => void; onResetOrder: () => void; isBusy: (key: string) => boolean;
   /** 메이플ID 판매 한도를 넘겨 계정 합계에서 빠지는 보스인지. */
   isCapped: (key: string) => boolean;
   /** 남은 보스의 이번 주 파티 일정("오늘 22:30"). */
@@ -155,8 +160,10 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
   copyTargets: { id: string; name: string }[]; copying: boolean; onCopy: (ids: string[]) => Promise<boolean>;
 }) {
   const [edit, setEdit] = useState(false); const [openDone, setOpenDone] = useState(false); const [open, setOpen] = useState<"add" | "copy" | null>(null); const adding = open === "add";
-  const { left, done, monthly, remaining, remainingAmount, finished } = bossSections(rows, sort);
-  const item = (row: BossRow) => <BossItem key={row.boss.key} row={row} loots={lootsOf(row)} onLoot={onLoot} when={row.cleared ? null : whenOf(row.boss.key)} capped={isCapped(row.boss.key)} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
+  const { left, done, monthly, remaining, remainingAmount, finished } = bossSections(rows, sort, ordered);
+  const item = (row: BossRow, slot: SortSlot) => <BossItem key={row.boss.key} sort={slot} row={row} loots={lootsOf(row)} onLoot={onLoot} when={row.cleared ? null : whenOf(row.boss.key)} capped={isCapped(row.boss.key)} busy={isBusy(row.boss.key)} edit={edit} now={now} {...actions} />;
+  // 수익순은 금액으로 정해지므로 손잡이를 숨긴다.
+  const list = (items: BossRow[]) => <SortableRows rows={items} keyOf={row => row.boss.key} nameOf={row => row.boss.name} enabled={sort === "base"} onMove={(from, to) => onMove(items.map(row => row.boss.key), from, to)} render={item} />;
   const segment = (on: boolean) => `h-9 rounded-lg px-3.5 text-sm font-semibold ${focus} ${on ? "bg-surface-3 text-ink" : "text-ink-muted hover:text-ink"}`;
   return <section className={`${card} max-sm:p-4`} aria-labelledby="boss-list-title">
     <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
@@ -164,7 +171,7 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
         <span className="ml-1.5 text-sm font-medium tabular-nums text-ink-muted">{eok(remainingAmount)}</span></h2>
       <div className="flex items-center gap-1.5 sm:gap-2">
         <div role="group" aria-label="정렬" className="flex gap-0.5 rounded-xl border border-line p-[3px] max-sm:hidden">
-          <button type="button" aria-pressed={sort === "base"} className={segment(sort === "base")} onClick={() => onSort("base")}>기본순</button>
+          <button type="button" aria-pressed={sort === "base"} className={segment(sort === "base")} onClick={() => onSort("base")}>{ordered ? "내 순서" : "기본순"}</button>
           <button type="button" aria-pressed={sort === "share"} className={segment(sort === "share")} onClick={() => onSort("share")}>수익순</button>
         </div>
         <button type="button" aria-pressed={sort === "share"} onClick={() => onSort(sort === "share" ? "base" : "share")}
@@ -180,10 +187,10 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
       <p className="text-base font-bold">이번 주 보스를 모두 잡았습니다</p>
       {next && <button type="button" className={`mt-3.5 min-h-11 rounded-lg bg-accent px-4 text-sm font-semibold text-accent-ink hover:brightness-110 ${focus}`} onClick={onNext}>남은 캐릭터 보기: {next}</button>}
     </div>}
-    {left.length > 0 && <ul>{left.map(item)}</ul>}
+    {left.length > 0 && list(left)}
     {monthly.length > 0 && <div role="group" aria-label="월간 보스">
       <p className="mb-2 mt-4 text-sm font-bold">월간 보스 <span className="text-[13px] font-medium text-ink-muted">매월 1일 0시 초기화 · 주간 {WEEKLY_BOSS_LIMIT}마리와 따로 셈</span></p>
-      <ul>{monthly.map(item)}</ul>
+      {list(monthly)}
     </div>}
     {done.length > 0 && <div className="mt-3 rounded-xl bg-surface-2 px-3 sm:px-4">
       <button type="button" aria-expanded={openDone} onClick={() => setOpenDone(!openDone)} className={`flex min-h-[52px] w-full flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl py-1.5 text-left text-sm ${focus}`}>
@@ -191,13 +198,14 @@ export default function BossList({ rows, hidden, catalog, now, limit, sort, onSo
         {!openDone && <span className="flex flex-wrap gap-1 max-sm:hidden">{done.map(row => <BossIcon key={row.boss.key} boss={row.boss} size="sm" />)}</span>}
         <span className="ml-auto font-semibold text-ink-muted">{openDone ? "접기" : "펼치기"}</span>
       </button>
-      {openDone && <ul>{done.map(item)}</ul>}
+      {openDone && list(done)}
     </div>}
     <div className="mt-4 flex flex-wrap gap-2">
       <button type="button" aria-expanded={adding} onClick={() => setOpen(adding ? null : "add")} className={`${button} min-h-11 max-sm:flex-1`}>{adding ? "보스 추가 닫기" : "보스 추가"}</button>
       {copyTargets.length > 0 && rows.length > 0 && <button type="button" aria-expanded={open === "copy"} onClick={() => setOpen(open === "copy" ? null : "copy")} className={`${button} min-h-11 max-sm:flex-1`}>
         {open === "copy" ? "구성 복사 닫기" : <><span className="sm:hidden">구성 복사</span><span className="max-sm:hidden">이 구성을 다른 캐릭터에 복사</span></>}</button>}
     </div>
+    {edit && ordered && <button type="button" onClick={onResetOrder} className={`${button} mt-2 min-h-11 max-sm:w-full`}>보스 순서 처음대로</button>}
     {open === "copy" && copyTargets.length > 0 && rows.length > 0 && <CopyBosses targets={copyTargets} saving={copying} onCopy={ids => void onCopy(ids).then(done => { if (done) setOpen(null); })} />}
     {adding && <AddBoss options={addableBosses(catalog, new Set(rows.map(row => row.boss.key)), now)} isBusy={isBusy} onAdd={onAdd} />}
     <HiddenBosses bosses={hidden} isBusy={isBusy} onRestore={onRestore} />

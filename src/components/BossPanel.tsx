@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { levelOf, maxPartyOf, WEEKLY_BOSS_LIMIT, type Boss, type Difficulty } from "@/data/bosses";
 import { incomeByMonth, type IncomeRow, type MonthIncome } from "@/services/boss-income";
-import { bossRows, bossSections, bossTotals, copyPlan, DEFAULT_SETTING, hiddenBosses, restoreBoss, type BossClearView, type BossRow, type BossSettingView, type BossSort, type BossState } from "@/services/boss-plan";
+import { bossOrder, bossRows, bossSections, bossTotals, copyPlan, DEFAULT_SETTING, hiddenBosses, moveBoss, orderRows, restoreBoss, type BossClearView, type BossRow, type BossSettingView, type BossSort, type BossState } from "@/services/boss-plan";
 import { planLabel, weekSchedule, type BossPlanView } from "@/services/boss-schedule";
 import { api, ApiError, errorText, type CharacterView } from "@/services/client";
 import { capWeek, CRYSTAL_LIMIT, MAPLE_IDS, mapleIdLabel } from "@/services/crystal-cap";
@@ -23,7 +23,7 @@ import { button, card, eok, eokShort, field, number, primary, smallButton } from
 
 type BossCharacter = { id: string; level: number | null; image: string | null; className: string | null; world: string | null;
   state: BossState | null; syncedAt: number | null; error: string | null; settings: Record<string, BossSettingView>; clears: Record<string, BossClearView>; plans: Record<string, BossPlanView> };
-type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[]; events?: EventBossView[]; loot: LootView[] };
+type BossData = { now: number; nexon: boolean; characters: BossCharacter[]; income: IncomeRow[]; events?: EventBossView[]; loot: LootView[]; /** 직접 정한 보스 순서. 비어 있으면 기본 순서다. */ order: string[] };
 const TAB = "maple-scheduler-boss-tab-v1";
 const left = (ms: number) => { const hours = Math.max(0, Math.floor(ms / 3600_000)); return hours >= 24 ? `${Math.floor(hours / 24)}일 ${hours % 24}시간` : `${hours}시간 ${Math.floor(ms / 60_000) % 60}분`; };
 const ago = (at: number | null, now: number) => {
@@ -299,6 +299,22 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
     if (!plans.length) { setNotice("고른 캐릭터의 구성이 이미 같습니다."); return true; }
     return saveSettings(Object.fromEntries(plans), `${from.name} 구성을 ${ids.length}명에게 복사`);
   }
+  // 순서를 연달아 바꿔도 마지막에 바꾼 것이 남도록 차례로 저장한다.
+  const orderQueue = useRef<Promise<void>>(Promise.resolve());
+  /** 보스 순서를 저장한다(모든 캐릭터에 적용, 빈 목록이면 기본 순서). 화면을 먼저 바꾸고, 실패하면 되돌린다. */
+  function saveOrder(order: string[], text?: string) {
+    const before = latest.current?.order; if (!before) return;
+    setNotice(""); setToast(null); setData(row => row && { ...row, order });
+    orderQueue.current = orderQueue.current.then(async () => {
+      try {
+        await api("/api/bosses/order", null, { method: "PUT", body: JSON.stringify({ order }) });
+        if (text && latest.current?.order === order) setToast({ id: ++toastId.current, ms: TOAST_MS, text, undo: () => saveOrder(before) });
+      } catch (failure) {
+        setData(row => row && row.order === order ? { ...row, order: before } : row);
+        if (failure instanceof ApiError && failure.status === 401) onUnauthorized(); else setNotice(`보스 순서를 저장하지 못했습니다: ${errorText(failure)}`);
+      }
+    });
+  }
   /** 추천을 처리한 결과로 추천과 물욕템 기록을 함께 바꾼다. */
   function applySplit(next: SplitOverview) { setSplit(next); setData(row => row && { ...row, loot: next.loot }); }
   async function restoreSplit() {
@@ -438,7 +454,8 @@ export default function BossPanel({ ref, characters, nexonVersion, onCharactersC
       </div>
 
       {current && <div id="boss-panel" role="tabpanel" aria-labelledby={`boss-tab-${current.id}`} className="grid items-start gap-4 sm:gap-5 lg:grid-cols-[minmax(0,1fr)_288px]">
-        <BossList key={current.id} rows={view?.rows ?? []} hidden={view?.hidden ?? []} catalog={catalog} now={now} limit={limit} sort={sort} onSort={setSort}
+        <BossList key={current.id} rows={orderRows(view?.rows ?? [], catalog, data?.order ?? [])} ordered={!!data?.order.length}
+          onMove={(keys, from, to) => saveOrder(moveBoss(bossOrder(catalog, data?.order ?? []), keys, from, to), "보스 순서를 바꿨습니다")} onResetOrder={() => saveOrder([], "보스 순서를 처음대로 되돌렸습니다")} hidden={view?.hidden ?? []} catalog={catalog} now={now} limit={limit} sort={sort} onSort={setSort}
           isBusy={key => busy.has(`${current.id}|${key}`)} isCapped={key => cap.excluded.has(`${current.id}|${key}`)}
           whenOf={key => { const item = schedule.find(item => item.characterId === current.id && item.row.boss.key === key); return item ? planLabel(item, now) : null; }} next={next?.name ?? null} onNext={() => { if (next) choose(next.id); }}
           onParty={(row, size) => onParty(current.id, row, size)} onClear={(row, cleared) => onClear(current.id, row, cleared)} onDifficulty={(row, difficulty) => onDifficulty(current.id, row, difficulty)}
